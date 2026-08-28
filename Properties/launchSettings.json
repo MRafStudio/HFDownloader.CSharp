@@ -3,30 +3,33 @@
     "HFDownloader.CSharp": {
       "commandName": "Project",
       "launchBrowser": true,
+      "launchUrl": "http://127.0.0.1:10081/",
       "environmentVariables": {
         "ASPNETCORE_ENVIRONMENT": "Development"
       },
-      "applicationUrl": "http://127.0.0.1:10080",
-      "commandLineArgs": "serve --port 10080"
+      "applicationUrl": "http://127.0.0.1:10081",
+      "commandLineArgs": "serve --port 10081"
     },
     "HFDownloader.CSharp (Debug)": {
       "commandName": "Project",
       "launchBrowser": true,
+      "launchUrl": "http://127.0.0.1:10081/",
       "environmentVariables": {
         "ASPNETCORE_ENVIRONMENT": "Development"
       },
-      "applicationUrl": "http://127.0.0.1:10080",
-      "commandLineArgs": "serve --port 10080",
+      "applicationUrl": "http://127.0.0.1:10081",
+      "commandLineArgs": "serve --port 10081",
       "hotReloadEnabled": true
     },
     "HFDownloader.CSharp (Release)": {
       "commandName": "Project",
       "launchBrowser": true,
+      "launchUrl": "http://127.0.0.1:10081/",
       "environmentVariables": {
         "ASPNETCORE_ENVIRONMENT": "Production"
       },
-      "applicationUrl": "http://127.0.0.1:10080",
-      "commandLineArgs": "serve --port 10080"
+      "applicationUrl": "http://127.0.0.1:10081",
+      "commandLineArgs": "serve --port 10081"
     },
     "HFDownloader (download)": {
       "commandName": "Project",

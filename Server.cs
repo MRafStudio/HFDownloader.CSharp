@@ -47,7 +47,9 @@ public class Server : IDisposable
         _wsHub.Start();
         _jobManager.Start();
         _serverTask = Task.Run(() => RunHttpServer(_cts.Token), ct);
+        var displayAddr = _config.Addr == "0.0.0.0" ? "127.0.0.1" : _config.Addr;
         _logger.Info("Server", $"Server starting on http://{_config.Addr}:{_config.Port}");
+        _logger.Info("Server", $"Open in browser: http://{displayAddr}:{_config.Port}/");
     }
 
     public async Task StopAsync()

@@ -60,23 +60,25 @@ dotnet run -- list
 dotnet run -- plan --repo TheBloke/Mistral-7B-Instruct-v0.2-GGUF
 
 # Запуск сервера (REST API + WebSocket)
-dotnet run -- serve --port 18080
+dotnet run -- serve --port 10081
 ```
 
 ### REST API
 
 ```bash
 # Health check
-curl http://127.0.0.1:18080/api/health
+curl http://127.0.0.1:10081/api/health
 
 # Скачивание модели
-curl -X POST http://127.0.0.1:18080/api/download \
+curl -X POST http://127.0.0.1:10081/api/download \
   -H "Content-Type: application/json" \
   -d '{"repo": "TheBloke/Mistral-7B-Instruct-v0.2-GGUF"}'
 
 # Список кэша
-curl http://127.0.0.1:18080/api/cache
+curl http://127.0.0.1:10081/api/cache
 ```
+
+> **Примечание:** порт 10081 выбран потому что 10080 входит в список "небезопасных портов" Chrome/Edge (`ERR_UNSAFE_PORT`) и браузер откажется открывать его.
 
 ## 📊 Сравнение с оригиналом
 
