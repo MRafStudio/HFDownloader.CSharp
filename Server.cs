@@ -562,23 +562,53 @@ public class Server : IDisposable
     private async Task HandleStaticFile(string path, TcpClient client)
     {
         var wwwRoot = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "www");
+
+        // Serve index.html for SPA routes (matching Go original)
+        if (path == "/" || string.IsNullOrEmpty(path))
+            path = "/index.html";
+
         var filePath = Path.Combine(wwwRoot, path.TrimStart('/'));
+
+        // Check if file exists
         if (File.Exists(filePath))
         {
             var content = await File.ReadAllBytesAsync(filePath);
             var contentType = GetContentType(path);
-            var statusText = "OK";
-            var resp = $"HTTP/1.1 200 {statusText}\r\nContent-Type: {contentType}\r\nContent-Length: {content.Length}\r\nConnection: close\r\n\r\n";
+            var resp = $"HTTP/1.1 200 OK\r\nContent-Type: {contentType}\r\nContent-Length: {content.Length}\r\nConnection: close\r\n\r\n";
             await client.GetStream().WriteAsync(Encoding.UTF8.GetBytes(resp));
             await client.GetStream().WriteAsync(content);
         }
-        else { await SendJsonRaw(client, 404, "{\"error\":\"not found\"}"); }
+        else
+        {
+            // Fallback to index.html for SPA routing (matching Go original)
+            var indexPath = Path.Combine(wwwRoot, "index.html");
+            if (File.Exists(indexPath))
+            {
+                var content = await File.ReadAllBytesAsync(indexPath);
+                var contentType = "text/html; charset=utf-8";
+                var resp = $"HTTP/1.1 200 OK\r\nContent-Type: {contentType}\r\nContent-Length: {content.Length}\r\nConnection: close\r\n\r\n";
+                await client.GetStream().WriteAsync(Encoding.UTF8.GetBytes(resp));
+                await client.GetStream().WriteAsync(content);
+            }
+            else
+            {
+                await SendJsonRaw(client, 404, "{\"error\":\"not found\"}");
+            }
+        }
     }
 
     private static string GetContentType(string path)
     {
         var ext = Path.GetExtension(path).ToLower();
-        return ext switch { ".html" => "text/html", ".css" => "text/css", ".js" => "application/javascript", ".json" => "application/json", _ => "application/octet-stream" };
+        return ext switch
+        {
+            ".html" => "text/html; charset=utf-8",
+            ".css" => "text/css; charset=utf-8",
+            ".js" => "application/javascript; charset=utf-8",
+            ".json" => "application/json; charset=utf-8",
+            ".svg" => "image/svg+xml",
+            _ => "application/octet-stream"
+        };
     }
 
     private static Dictionary<string, string> ExtractHeaders(string request)

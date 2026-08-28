@@ -1,0 +1,42 @@
+{
+  "profiles": {
+    "HFDownloader.CSharp": {
+      "commandName": "Project",
+      "launchBrowser": true,
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development"
+      },
+      "applicationUrl": "http://127.0.0.1:10080",
+      "commandLineArgs": "serve --port 10080"
+    },
+    "HFDownloader.CSharp (Debug)": {
+      "commandName": "Project",
+      "launchBrowser": true,
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development"
+      },
+      "applicationUrl": "http://127.0.0.1:10080",
+      "commandLineArgs": "serve --port 10080",
+      "hotReloadEnabled": true
+    },
+    "HFDownloader.CSharp (Release)": {
+      "commandName": "Project",
+      "launchBrowser": true,
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Production"
+      },
+      "applicationUrl": "http://127.0.0.1:10080",
+      "commandLineArgs": "serve --port 10080"
+    },
+    "HFDownloader (download)": {
+      "commandName": "Project",
+      "launchBrowser": false,
+      "commandLineArgs": "download --repo TheBloke/Mistral-7B-Instruct-v0.2-GGUF"
+    },
+    "HFDownloader (plan)": {
+      "commandName": "Project",
+      "launchBrowser": false,
+      "commandLineArgs": "plan --repo TheBloke/Mistral-7B-Instruct-v0.2-GGUF"
+    }
+  }
+}
