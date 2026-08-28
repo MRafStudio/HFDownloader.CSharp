@@ -661,14 +661,114 @@ public class Server : IDisposable
     private static async Task<string?> ReadWebSocketFrame(TcpClient client)
     {
         var stream = client.GetStream();
-        if (!stream.DataAvailable) return null;
+
+        // Blocking read of 2-byte header. Returns null on client disconnect.
         var header = new byte[2];
-        if (await stream.ReadAsync(header, 0, 2) < 2) return null;
-        var length = header[1] & 0x7F;
-        if (length == 126) { var ext = new byte[2]; await stream.ReadAsync(ext, 0, 2); length = (ext[0] << 8) | ext[1]; }
+        var headerRead = await ReadExactlyAsync(stream, header, 2);
+        if (headerRead < 2) return null;
+
+        var fin = (header[0] & 0x80) != 0;
+        var opcode = header[0] & 0x0F;
+
+        // Close frame - client wants to disconnect
+        if (opcode == 0x8)
+            return null;
+
+        // Control frames (ping=0x9, pong=0xA) have no body beyond 125 bytes
+        var masked = (header[1] & 0x80) != 0;
+        long length = header[1] & 0x7F;
+
+        if (length == 126)
+        {
+            var ext = new byte[2];
+            if (await ReadExactlyAsync(stream, ext, 2) < 2) return null;
+            length = (ext[0] << 8) | ext[1];
+        }
+        else if (length == 127)
+        {
+            var ext = new byte[8];
+            if (await ReadExactlyAsync(stream, ext, 8) < 8) return null;
+            length = 0;
+            for (var i = 0; i < 8; i++)
+                length = (length << 8) | ext[i];
+        }
+
+        // Read mask key if present (clients MUST mask)
+        byte[]? maskKey = null;
+        if (masked)
+        {
+            maskKey = new byte[4];
+            if (await ReadExactlyAsync(stream, maskKey, 4) < 4) return null;
+        }
+
+        // Read payload
         var data = new byte[length];
-        if (length > 0) await stream.ReadAsync(data, 0, length);
+        if (length > 0)
+        {
+            var payloadRead = await ReadExactlyAsync(stream, data, (int)length);
+            if (payloadRead < length) return null;
+        }
+
+        // Unmask payload
+        if (masked && maskKey != null)
+        {
+            for (var i = 0; i < data.Length; i++)
+                data[i] ^= maskKey[i % 4];
+        }
+
+        // Ping frame - respond with pong (control frames have no payload)
+        if (opcode == 0x9)
+        {
+            await SendWebSocketFrame(client, 0xA, data); // Pong
+            return null; // Don't treat ping as a message
+        }
+
+        // Only return text frames (opcode 0x1); ignore others
+        if (opcode != 0x1)
+            return null;
+
         return Encoding.UTF8.GetString(data);
+    }
+
+    private static async Task<int> ReadExactlyAsync(NetworkStream stream, byte[] buffer, int count)
+    {
+        var total = 0;
+        while (total < count)
+        {
+            var read = await stream.ReadAsync(buffer, total, count - total);
+            if (read == 0) break;
+            total += read;
+        }
+        return total;
+    }
+
+    private static async Task SendWebSocketFrame(TcpClient client, byte opcode, byte[] payload)
+    {
+        var header = new List<byte> { (byte)(0x80 | opcode) };
+
+        if (payload.Length < 126)
+        {
+            header.Add((byte)payload.Length);
+        }
+        else if (payload.Length <= 0xFFFF)
+        {
+            header.Add(126);
+            header.Add((byte)(payload.Length >> 8));
+            header.Add((byte)(payload.Length & 0xFF));
+        }
+        else
+        {
+            header.Add(127);
+            var len = (ulong)payload.Length;
+            for (var i = 7; i >= 0; i--)
+                header.Add((byte)((len >> (i * 8)) & 0xFF));
+        }
+
+        var stream = client.GetStream();
+        await stream.WriteAsync(header.ToArray());
+        if (payload.Length > 0)
+            await stream.WriteAsync(payload);
+        await stream.FlushAsync();
     }
 
     public void NotifyJobProgress(ServerJob job) { _wsHub.NotifyJobProgress(job); }

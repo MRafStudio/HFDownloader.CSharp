@@ -173,12 +173,26 @@ public class WSHub
                 {
                     var json = message.ToJson();
                     var text = Encoding.UTF8.GetBytes(json);
+                    // Server frames are NEVER masked (only clients mask per RFC 6455)
                     var frame = new List<byte> { (byte)(0x80 | 0x01) }; // FIN + text
-                    if (text.Length <= 125) frame.Add((byte)(0x80 | text.Length));
-                    else { frame.Add(126); frame.Add((byte)(text.Length >> 8)); frame.Add((byte)(text.Length & 0xFF)); }
-                    var mask = new byte[] { 0x42, 0x43, 0x44, 0x45 };
-                    frame.AddRange(mask);
-                    for (var i = 0; i < text.Length; i++) frame.Add((byte)(text[i] ^ mask[i % 4]));
+                    if (text.Length <= 125)
+                    {
+                        frame.Add((byte)text.Length);
+                    }
+                    else if (text.Length <= 0xFFFF)
+                    {
+                        frame.Add(126);
+                        frame.Add((byte)(text.Length >> 8));
+                        frame.Add((byte)(text.Length & 0xFF));
+                    }
+                    else
+                    {
+                        frame.Add(127);
+                        var len = (ulong)text.Length;
+                        for (var i = 7; i >= 0; i--)
+                            frame.Add((byte)((len >> (i * 8)) & 0xFF));
+                    }
+                    frame.AddRange(text);
                     await client.GetStream().WriteAsync(frame.ToArray(), 0, frame.Count);
                 }
                 catch { _clients.TryRemove(clientId, out _); }
