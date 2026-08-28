@@ -1,0 +1,583 @@
+// Copyright 2025 HFDownloader.CSharp
+// SPDX-License-Identifier: Apache-2.0
+
+namespace HFDownloader.CSharp;
+
+/// <summary>
+/// CLI interface for hfdownloader.
+/// </summary>
+public static class Cli
+{
+    private static readonly string Version = "1.0.0";
+
+    public static async Task<int> Main(string[] args)
+    {
+        if (args.Length == 0 || args[0] is "--help" or "-h" or "help")
+        {
+            PrintHelp();
+            return 0;
+        }
+
+        var command = args[0].ToLowerInvariant();
+
+        try
+        {
+            if (command == "download" || command == "dl")
+                return await DownloadCommand(args.Skip(1).ToArray());
+            if (command == "list")
+                return await ListCommand(args.Skip(1).ToArray());
+            if (command == "info")
+                return await InfoCommand(args.Skip(1).ToArray());
+            if (command == "plan")
+                return await PlanCommand(args.Skip(1).ToArray());
+            if (command == "analyze")
+                return await AnalyzeCommand(args.Skip(1).ToArray());
+            if (command == "serve")
+                return await ServeCommand(args.Skip(1).ToArray());
+            if (command == "version" || command == "--version" || command == "-v")
+                return VersionCommand();
+            if (command == "help")
+                return await HelpCommand(args.Skip(1).ToArray());
+            return UnknownCommand(command);
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"[error] {ex.Message}");
+            return 1;
+        }
+    }
+
+    private static void PrintHelp()
+    {
+        Console.WriteLine(@"HuggingFace Model Downloader for .NET 10
+
+Usage: hfdownloader <command> [options]
+
+Commands:
+  download, dl   Download models/datasets from HuggingFace Hub
+  list           List downloaded models/datasets
+  info           Show information about a downloaded model/dataset
+  plan           Preview download plan without downloading
+  analyze        Analyze a downloaded repository
+  serve          Start the web server (API + WebSocket + Dashboard)
+  version        Show version information
+  help           Show this help message
+
+Download Options:
+  --repo, -r     Repository ID (e.g., TheBloke/Mistral-7B-Instruct-v0.2-GGUF)
+  --revision     Branch/tag/commit (default: main)
+  --dataset      Download a dataset instead of a model
+  --filter       Filter files by pattern (can be specified multiple times)
+  --exclude      Exclude files matching pattern (can be specified multiple times)
+  --exact        Use exact matching instead of substring matching
+  --output, -o   Output directory (default: ~/.cache/huggingface)
+  --token        HuggingFace access token
+  --endpoint     Custom HuggingFace endpoint
+  --concurrency  Number of parallel connections per file (default: 8)
+  --max-downloads Max simultaneous downloads (default: CPU count)
+  --retries      Number of retry attempts (default: 4)
+  --proxy        Proxy URL (e.g., http://proxy:8080 or socks5://proxy:1080)
+
+Server Options:
+  --port, -p     Server port (default: 8080)
+  --addr         Server address (default: 0.0.0.0)
+  --token        HuggingFace token for downloads
+  --models-dir   Models output directory (default: ./Models)
+  --datasets-dir Datasets output directory (default: ./Datasets)
+  --cache-dir    HF cache directory
+  --local-dir    Flat file mode (instead of HF cache layout)
+  --auth-user    Basic auth username
+  --auth-pass    Basic auth password
+  --proxy        Proxy URL for server downloads
+
+Examples:
+  hfdownloader download --repo TheBloke/Mistral-7B-Instruct-v0.2-GGUF --filter q4_k_m
+  hfdownloader download --repo meta-llama/Llama-2-7b --token YOUR_TOKEN
+  hfdownloader list
+  hfdownloader info TheBloke/Mistral-7B-Instruct-v0.2-GGUF
+  hfdownloader plan --repo TheBloke/Mistral-7B-Instruct-v0.2-GGUF --filter q4_k_m
+  hfdownloader serve --port 8080
+  hfdownloader serve --port 8080 --auth-user admin --auth-pass secret
+");
+    }
+
+    private static async Task<int> DownloadCommand(string[] args)
+    {
+        var opts = ParseDownloadOptions(args);
+        var logger = new ConsoleLogger("CLI", LogLevel.Info);
+
+        if (string.IsNullOrEmpty(opts.Repo))
+        {
+            Console.Error.WriteLine("Error: --repo is required");
+            Console.Error.WriteLine("Example: hfdownloader download --repo TheBloke/Mistral-7B-Instruct-v0.2-GGUF");
+            return 1;
+        }
+
+        var job = new Job(
+            Repo: opts.Repo,
+            IsDataset: opts.Dataset,
+            Revision: opts.Revision ?? "main",
+            Filters: opts.Filters,
+            Excludes: opts.Excludes,
+            ExactMatch: opts.Exact,
+            AppendFilterSubdir: opts.AppendFilterSubdir
+        );
+
+        var settings = new Settings
+        {
+            CacheDir = opts.Output,
+            Concurrency = opts.Concurrency,
+            MaxActiveDownloads = opts.MaxDownloads,
+            Retries = opts.Retries,
+            Token = opts.Token,
+            Endpoint = opts.Endpoint
+        };
+
+        logger.Info("CLI", $"Downloading: {job.Repo}");
+        logger.Info("CLI", $"Revision: {job.Revision}");
+        if (opts.Filters?.Length > 0)
+            logger.Info("CLI", $"Filters: {string.Join(", ", opts.Filters)}");
+        Console.WriteLine();
+
+        var downloader = new Downloader(settings, ProgressCallback, logger: logger);
+
+        try
+        {
+            await downloader.DownloadAsync(job);
+            Console.WriteLine();
+            logger.Info("CLI", "Download complete!");
+            return 0;
+        }
+        catch (ApiException apiEx)
+        {
+            logger.Error("CLI", apiEx, $"API Error: {apiEx.Message}");
+            Console.Error.WriteLine($"API Error: {apiEx.Message}");
+            Console.Error.WriteLine($"Status: {apiEx.StatusCode}");
+            return (int)apiEx.StatusCode;
+        }
+        catch (Exception ex)
+        {
+            logger.Error("CLI", ex, $"Error: {ex.Message}");
+            Console.Error.WriteLine($"Error: {ex.Message}");
+            if (ex.InnerException != null)
+                Console.Error.WriteLine($"Inner: {ex.InnerException.Message}");
+            return 1;
+        }
+        finally
+        {
+            downloader.Dispose();
+        }
+    }
+
+    private static async Task<int> ListCommand(string[] args)
+    {
+        var cacheDir = args.Length > 0 ? args[0] : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cache", "huggingface");
+
+        if (!Directory.Exists(cacheDir))
+        {
+            Console.WriteLine($"No downloads found in {cacheDir}");
+            return 0;
+        }
+
+        var modelsDir = Path.Combine(cacheDir, "models");
+        var datasetsDir = Path.Combine(cacheDir, "datasets");
+
+        Console.WriteLine($"Downloaded models and datasets in {cacheDir}");
+        Console.WriteLine(new string('-', 80));
+
+        if (Directory.Exists(modelsDir))
+            await ListRepos(modelsDir, "Model");
+
+        if (Directory.Exists(datasetsDir))
+            await ListRepos(datasetsDir, "Dataset");
+
+        return 0;
+    }
+
+    private static async Task ListRepos(string dir, string type)
+    {
+        foreach (var ownerDir in Directory.GetDirectories(dir))
+        {
+            var owner = Path.GetFileName(ownerDir);
+            foreach (var repoDir in Directory.GetDirectories(ownerDir))
+            {
+                var repo = Path.GetFileName(repoDir);
+                var manifestPath = Path.Combine(repoDir, "hfd.yaml");
+
+                if (File.Exists(manifestPath))
+                {
+                    try
+                    {
+                        var data = await File.ReadAllTextAsync(manifestPath);
+                        var yaml = new YamlDotNet.Serialization.DeserializerBuilder().Build();
+                        var manifest = yaml.Deserialize(data);
+                        Console.WriteLine($"{type,-10} {owner}/{repo}");
+                        if (manifest?.GetType().GetProperty("CompletedAt") != null)
+                        {
+                            Console.WriteLine($"  Completed: {manifest.GetType().GetProperty("CompletedAt")?.GetValue(manifest)}");
+                            Console.WriteLine($"  Files: {manifest.GetType().GetProperty("TotalFiles")?.GetValue(manifest)}");
+                            Console.WriteLine($"  Size: {FormatSize((long)(manifest.GetType().GetProperty("TotalSize")?.GetValue(manifest) ?? 0))}");
+                        }
+                    }
+                    catch
+                    {
+                        Console.WriteLine($"{type,-10} {owner}/{repo} (manifest parse error)");
+                    }
+                }
+                else
+                {
+                    Console.WriteLine($"{type,-10} {owner}/{repo} (no manifest)");
+                }
+            }
+        }
+    }
+
+    private static async Task<int> InfoCommand(string[] args)
+    {
+        if (args.Length == 0)
+        {
+            Console.Error.WriteLine("Error: repository ID is required");
+            Console.Error.WriteLine("Example: hfdownloader info TheBloke/Mistral-7B-Instruct-v0.2-GGUF");
+            return 1;
+        }
+
+        var repoId = args[0];
+        var parts = repoId.Split('/');
+        if (parts.Length != 2)
+        {
+            Console.Error.WriteLine("Error: repository ID must be in 'owner/name' format");
+            return 1;
+        }
+
+        var cacheDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cache", "huggingface");
+        var manifestPath = Path.Combine(cacheDir, "models", parts[0], parts[1], "hfd.yaml");
+
+        if (!File.Exists(manifestPath))
+        {
+            Console.Error.WriteLine($"Manifest not found for {repoId}");
+            Console.Error.WriteLine($"Searched: {manifestPath}");
+            return 1;
+        }
+
+        var data = await File.ReadAllTextAsync(manifestPath);
+        Console.WriteLine($"Repository: {repoId}");
+        Console.WriteLine($"Manifest: {manifestPath}");
+        Console.WriteLine(new string('=', 60));
+        Console.WriteLine(data);
+        return 0;
+    }
+
+    private static async Task<int> PlanCommand(string[] args)
+    {
+        var opts = ParseDownloadOptions(args);
+
+        if (string.IsNullOrEmpty(opts.Repo))
+        {
+            Console.Error.WriteLine("Error: --repo is required");
+            return 1;
+        }
+
+        var job = new Job(
+            Repo: opts.Repo,
+            IsDataset: opts.Dataset,
+            Revision: opts.Revision ?? "main",
+            Filters: opts.Filters,
+            Excludes: opts.Excludes,
+            ExactMatch: opts.Exact
+        );
+
+        var settings = new Settings
+        {
+            CacheDir = opts.Output,
+            Token = opts.Token,
+            Endpoint = opts.Endpoint
+        };
+
+        Console.WriteLine($"Planning download for: {job.Repo}");
+        Console.WriteLine($"Revision: {job.Revision}");
+        Console.WriteLine();
+
+        var downloader = new Downloader(settings, ProgressCallback);
+
+        try
+        {
+            var plan = await downloader.GetPlanAsync(job);
+            Console.WriteLine($"Total files: {plan.Items.Count}");
+            Console.WriteLine($"Total size: {FormatSize(plan.Items.Sum(i => i.Size))}");
+            Console.WriteLine($"Commit: {plan.Commit}");
+            Console.WriteLine();
+
+            foreach (var item in plan.Items)
+            {
+                var lfsMarker = item.LFS ? " [LFS]" : "";
+                var sizeStr = item.Size > 0 ? $" {FormatSize(item.Size)}" : "";
+                Console.WriteLine($"  {item.RelativePath}{lfsMarker}{sizeStr}");
+            }
+
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Error: {ex.Message}");
+            return 1;
+        }
+        finally
+        {
+            downloader.Dispose();
+        }
+    }
+
+    private static Task<int> AnalyzeCommand(string[] args)
+    {
+        Console.WriteLine("Analyze command - coming soon");
+        return Task.FromResult(0);
+    }
+
+    private static async Task<int> ServeCommand(string[] args)
+    {
+        var opts = ParseServeOptions(args);
+        var logger = new ConsoleLogger("CLI", LogLevel.Info);
+
+        var config = new ServerConfig
+        {
+            Addr = opts.Addr,
+            Port = opts.Port,
+            Token = opts.Token,
+            ModelsDir = opts.ModelsDir,
+            DatasetsDir = opts.DatasetsDir,
+            CacheDir = opts.CacheDir,
+            LocalDir = opts.LocalDir,
+            Concurrency = opts.Concurrency,
+            MaxActive = opts.MaxActive > 0 ? opts.MaxActive : 3,
+            MultipartThreshold = opts.MultipartThreshold,
+            Verify = opts.Verify,
+            Retries = opts.Retries,
+            Endpoint = opts.Endpoint,
+            AuthUser = opts.AuthUser,
+            AuthPass = opts.AuthPass,
+            Version = Version,
+        };
+
+        if (opts.Proxy != null)
+        {
+            config.Proxy = new ProxyConfig
+            {
+                Url = opts.Proxy,
+            };
+        }
+
+        logger.Info("CLI", $"Starting server on http://{config.Addr}:{config.Port}");
+        var server = new Server(config, logger: logger);
+
+        // Handle graceful shutdown
+        var shutdownCts = new CancellationTokenSource();
+        Console.CancelKeyPress += (s, e) =>
+        {
+            logger.Info("CLI", "Shutting down...");
+            shutdownCts.Cancel();
+            e.Cancel = true; // Prevent default handler
+        };
+
+        try
+        {
+            await server.StartAsync(shutdownCts.Token);
+
+            // Wait for shutdown signal
+            await Task.Delay(Timeout.Infinite, shutdownCts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            // Expected during shutdown
+        }
+        finally
+        {
+            await server.StopAsync();
+            logger.Info("CLI", "Server stopped.");
+        }
+
+        return 0;
+    }
+
+    private static ServeOptions ParseServeOptions(string[] args)
+    {
+        var opts = new ServeOptions();
+        for (var i = 0; i < args.Length; i++)
+        {
+            var arg = args[i];
+            if (arg.StartsWith("--") || arg.StartsWith("-"))
+            {
+                var key = arg.TrimStart('-').ToLowerInvariant();
+                var value = i + 1 < args.Length && !args[i + 1].StartsWith("-") ? args[++i] : null;
+
+                switch (key)
+                {
+                    case "port" or "p": opts.Port = int.Parse(value ?? "8080"); break;
+                    case "addr": opts.Addr = value; break;
+                    case "token": opts.Token = value; break;
+                    case "models-dir": opts.ModelsDir = value; break;
+                    case "datasets-dir": opts.DatasetsDir = value; break;
+                    case "cache-dir": opts.CacheDir = value; break;
+                    case "local-dir": opts.LocalDir = value; break;
+                    case "auth-user": opts.AuthUser = value; break;
+                    case "auth-pass": opts.AuthPass = value; break;
+                    case "proxy": opts.Proxy = value; break;
+                    case "concurrency": opts.Concurrency = int.Parse(value ?? "8"); break;
+                    case "max-active": opts.MaxActive = int.Parse(value ?? "3"); break;
+                    case "multipart-threshold": opts.MultipartThreshold = value ?? "32MiB"; break;
+                    case "verify": opts.Verify = value ?? "size"; break;
+                    case "retries": opts.Retries = int.Parse(value ?? "4"); break;
+                    case "endpoint": opts.Endpoint = value; break;
+                }
+            }
+        }
+        return opts;
+    }
+
+    private class ServeOptions
+    {
+        public string Addr { get; set; } = "0.0.0.0";
+        public int Port { get; set; } = 8080;
+        public string? Token { get; set; }
+        public string ModelsDir { get; set; } = "./Models";
+        public string DatasetsDir { get; set; } = "./Datasets";
+        public string? CacheDir { get; set; }
+        public string? LocalDir { get; set; }
+        public string? AuthUser { get; set; }
+        public string? AuthPass { get; set; }
+        public string? Proxy { get; set; }
+        public string? Endpoint { get; set; }
+        public int Concurrency { get; set; } = 8;
+        public int MaxActive { get; set; } = 3;
+        public string MultipartThreshold { get; set; } = "32MiB";
+        public string Verify { get; set; } = "size";
+        public int Retries { get; set; } = 4;
+    }
+
+    private static int VersionCommand()
+    {
+        Console.WriteLine($"hfdownloader-csharp v{Version}");
+        Console.WriteLine($"Target: .NET 10.0");
+        return 0;
+    }
+
+    private static Task<int> HelpCommand(string[] args)
+    {
+        PrintHelp();
+        return Task.FromResult(0);
+    }
+
+    private static int UnknownCommand(string command)
+    {
+        Console.Error.WriteLine($"Unknown command: {command}");
+        Console.Error.WriteLine("Run 'hfdownloader help' for usage information");
+        return 1;
+    }
+
+    private static void ProgressCallback(ProgressEvent e)
+    {
+        switch (e.Event)
+        {
+            case "scan_start":
+                Console.WriteLine($"Scanning repository...");
+                break;
+            case "plan":
+                Console.WriteLine(e.Message);
+                break;
+            case "plan_item":
+                // Silently accumulate plan items
+                break;
+            case "file_start":
+                Console.WriteLine($"  Downloading: {e.Path}");
+                break;
+            case "file_progress":
+                var pct = e.Total > 0 ? (e.Downloaded * 100.0 / e.Total).ToString("F1") : "?";
+                Console.Write($"\r  {e.Path,-50} {e.Downloaded,12}/{e.Total,12} ({pct}%)   ");
+                break;
+            case "file_done":
+                Console.WriteLine($"\r  ✓ {e.Path} - {e.Message}");
+                break;
+            case "retry":
+                Console.WriteLine($"\r  Retry {e.Attempt} for {e.Path}");
+                break;
+            case "done":
+                Console.WriteLine();
+                Console.WriteLine(e.Message);
+                break;
+            case "error":
+                Console.Error.WriteLine($"[error] {e.Message}");
+                break;
+        }
+    }
+
+    private static DownloadOptions ParseDownloadOptions(string[] args)
+    {
+        var opts = new DownloadOptions();
+        for (var i = 0; i < args.Length; i++)
+        {
+            var arg = args[i];
+            if (arg.StartsWith("--") || arg.StartsWith("-"))
+            {
+                var key = arg.TrimStart('-').ToLowerInvariant();
+                var value = i + 1 < args.Length && !args[i + 1].StartsWith("-") ? args[++i] : null;
+
+                switch (key)
+                {
+                    case "repo" or "r": opts.Repo = value; break;
+                    case "revision": opts.Revision = value; break;
+                    case "dataset": opts.Dataset = true; break;
+                    case "filter": opts.Filters ??= []; AddFilter(opts, value); break;
+                    case "exclude": opts.Excludes ??= []; opts.Excludes = opts.Excludes.Append(value).ToArray(); break;
+                    case "exact": opts.Exact = true; break;
+                    case "output" or "o": opts.Output = value; break;
+                    case "token": opts.Token = value; break;
+                    case "endpoint": opts.Endpoint = value; break;
+                    case "concurrency": opts.Concurrency = int.Parse(value ?? "8"); break;
+                    case "max-downloads": opts.MaxDownloads = int.Parse(value ?? "0"); break;
+                    case "retries": opts.Retries = int.Parse(value ?? "4"); break;
+                    case "proxy": opts.Proxy = value; break;
+                    case "append-filter-subdir": opts.AppendFilterSubdir = true; break;
+                }
+            }
+        }
+        return opts;
+    }
+
+    private static void AddFilter(DownloadOptions opts, string? value)
+    {
+        if (opts.Filters == null)
+            opts.Filters = [value ?? ""];
+        else
+            opts.Filters = opts.Filters.Append(value ?? "").ToArray();
+    }
+
+    private static string FormatSize(long bytes)
+    {
+        string[] sizes = { "B", "KB", "MB", "GB", "TB" };
+        double val = bytes;
+        int i = 0;
+        while (val >= 1024 && i < sizes.Length - 1)
+        {
+            val /= 1024;
+            i++;
+        }
+        return $"{val:F1} {sizes[i]}";
+    }
+
+    private class DownloadOptions
+    {
+        public string? Repo { get; set; }
+        public string? Revision { get; set; }
+        public bool Dataset { get; set; }
+        public string[]? Filters { get; set; }
+        public string[]? Excludes { get; set; }
+        public bool Exact { get; set; }
+        public bool AppendFilterSubdir { get; set; }
+        public string? Output { get; set; }
+        public string? Token { get; set; }
+        public string? Endpoint { get; set; }
+        public int Concurrency { get; set; } = 8;
+        public int MaxDownloads { get; set; } = 0;
+        public int Retries { get; set; } = 4;
+        public string? Proxy { get; set; }
+    }
+}

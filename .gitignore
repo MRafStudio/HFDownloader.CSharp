@@ -1,0 +1,64 @@
+## Visual Studio cache/options
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+## Visual Studio 17 profile files
+*.vspscc
+*.vssscc
+._*
+.svn
+.git
+.github
+.vscode
+
+## Visual Studio history/log files
+*.log
+*.tmp
+
+## Build results
+[Dd]ebug/
+[Dd]ebugPublic/
+[Rr]elease/
+[Rr]eleases/
+x64/
+x86/
+[Ww][Ii][Nn]32/
+[Aa][Rr][Mm]/
+[Aa][Rr][Mm]64/
+bld/
+[Bb]in/
+[Oo]bj/
+[Ll]og/
+[Ll]ogs/
+
+## Visual Studio cache directory
+.vs/
+
+## Gradle
+.gradle/
+build/
+
+## JetBrains Rider
+.idea/
+*.sln.iml
+
+## NuGet Packages
+*.nupkg
+*.snupkg
+**/packages/*
+!**/packages/build
+
+## Test results
+TestResults/
+Coverage*.xml
+Coverage*.html
+*.coveragexml
+
+## User-specific files
+*.rdg
+*.pdb
+*.vs
+*.cache
+*~

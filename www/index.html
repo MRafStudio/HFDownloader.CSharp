@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>HFDownloader - Web Dashboard</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%);
+            color: #e0e0e0;
+            min-height: 100vh;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+
+        header {
+            background: rgba(255, 255, 255, 0.05);
+            backdrop-filter: blur(10px);
+            border-radius: 15px;
+            padding: 20px 30px;
+            margin-bottom: 20px;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        header h1 {
+            font-size: 28px;
+            background: linear-gradient(90deg, #00d2ff, #3a7bd5);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            margin-bottom: 5px;
+        }
+
+        header p {
+            color: #a0a0a0;
+            font-size: 14px;
+        }
+
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 15px;
+            margin-bottom: 20px;
+        }
+
+        .stat-card {
+            background: rgba(255, 255, 255, 0.05);
+            backdrop-filter: blur(10px);
+            border-radius: 12px;
+            padding: 20px;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+
+        .stat-card:hover {
+            transform: translateY(-5px);
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
+        }
+
+        .stat-card h3 {
+            font-size: 12px;
+            color: #a0a0a0;
+            text-transform: uppercase;
+            margin-bottom: 10px;
+        }
+
+        .stat-card .value {
+            font-size: 32px;
+            font-weight: bold;
+            background: linear-gradient(90deg, #00d2ff, #3a7bd5);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+
+        .panel {
+            background: rgba(255, 255, 255, 0.05);
+            backdrop-filter: blur(10px);
+            border-radius: 12px;
+            padding: 20px;
+            margin-bottom: 20px;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        .panel h2 {
+            font-size: 18px;
+            margin-bottom: 15px;
+            color: #00d2ff;
+        }
+
+        .input-group {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 15px;
+        }
+
+        input, select {
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            border-radius: 8px;
+            padding: 12px 15px;
+            color: #e0e0e0;
+            font-size: 14px;
+            flex: 1;
+        }
+
+        input:focus, select:focus {
+            outline: none;
+            border-color: #00d2ff;
+            box-shadow: 0 0 10px rgba(0, 210, 255, 0.3);
+        }
+
+        button {
+            background: linear-gradient(90deg, #00d2ff, #3a7bd5);
+            border: none;
+            border-radius: 8px;
+            padding: 12px 25px;
+            color: white;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+
+        button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 20px rgba(0, 210, 255, 0.4);
+        }
+
+        button:active {
+            transform: translateY(0);
+        }
+
+        button.danger {
+            background: linear-gradient(90deg, #ff416c, #ff4b2b);
+        }
+
+        .download-list {
+            max-height: 400px;
+            overflow-y: auto;
+        }
+
+        .download-item {
+            background: rgba(255, 255, 255, 0.03);
+            border-radius: 8px;
+            padding: 15px;
+            margin-bottom: 10px;
+            border: 1px solid rgba(255, 255, 255, 0.05);
+        }
+
+        .download-item .header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 10px;
+        }
+
+        .download-item .repo {
+            font-weight: 600;
+            color: #00d2ff;
+        }
+
+        .download-item .status {
+            font-size: 12px;
+            padding: 4px 10px;
+            border-radius: 20px;
+            background: rgba(0, 210, 255, 0.2);
+            color: #00d2ff;
+        }
+
+        .download-item .status.downloading {
+            background: rgba(255, 193, 7, 0.2);
+            color: #ffc107;
+        }
+
+        .download-item .status.complete {
+            background: rgba(76, 175, 80, 0.2);
+            color: #4caf50;
+        }
+
+        .progress-bar {
+            width: 100%;
+            height: 6px;
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 3px;
+            overflow: hidden;
+        }
+
+        .progress-bar .fill {
+            height: 100%;
+            background: linear-gradient(90deg, #00d2ff, #3a7bd5);
+            border-radius: 3px;
+            transition: width 0.3s;
+        }
+
+        .logs {
+            background: rgba(0, 0, 0, 0.3);
+            border-radius: 8px;
+            padding: 15px;
+            font-family: 'Courier New', monospace;
+            font-size: 12px;
+            max-height: 300px;
+            overflow-y: auto;
+            line-height: 1.6;
+        }
+
+        .logs .log-entry {
+            padding: 2px 0;
+        }
+
+        .logs .log-entry.info {
+            color: #00d2ff;
+        }
+
+        .logs .log-entry.success {
+            color: #4caf50;
+        }
+
+        .logs .log-entry.error {
+            color: #ff416c;
+        }
+
+        .logs .log-entry.warning {
+            color: #ffc107;
+        }
+
+        .hidden {
+            display: none;
+        }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+
+        .pulse {
+            animation: pulse 2s infinite;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>🤗 HFDownloader Web Dashboard</h1>
+            <p>HuggingFace Model Downloader for .NET 10</p>
+        </header>
+
+        <div class="stats-grid">
+            <div class="stat-card">
+                <h3>Total Models</h3>
+                <div class="value" id="totalModels">0</div>
+            </div>
+            <div class="stat-card">
+                <h3>Downloading</h3>
+                <div class="value" id="downloadingCount">0</div>
+            </div>
+            <div class="stat-card">
+                <h3>Complete</h3>
+                <div class="value" id="completeCount">0</div>
+            </div>
+            <div class="stat-card">
+                <h3>Total Size</h3>
+                <div class="value" id="totalSize">0 B</div>
+            </div>
+        </div>
+
+        <div class="panel">
+            <h2>📥 New Download</h2>
+            <div class="input-group">
+                <input type="text" id="repoInput" placeholder="Repository ID (e.g., TheBloke/Mistral-7B-Instruct-v0.2-GGUF)">
+                <input type="text" id="filterInput" placeholder="Filter (optional)">
+                <button onclick="startDownload()">Start Download</button>
+            </div>
+            <div class="input-group">
+                <input type="text" id="tokenInput" placeholder="HuggingFace Token (optional)">
+                <button onclick="connectServer()">Connect to Server</button>
+            </div>
+        </div>
+
+        <div class="panel">
+            <h2>📋 Downloads</h2>
+            <div class="download-list" id="downloadList">
+                <p style="color: #a0a0a0; text-align: center; padding: 40px;">No active downloads</p>
+            </div>
+        </div>
+
+        <div class="panel">
+            <h2>📝 Logs</h2>
+            <div class="logs" id="logs">
+                <div class="log-entry info">[INFO] HFDownloader Web Dashboard started</div>
+                <div class="log-entry info">[INFO] Waiting for server connection...</div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let ws = null;
+        let downloads = new Map();
+
+        function connectServer() {
+            const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+            ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+
+            ws.onopen = () => {
+                addLog('Server connected!', 'success');
+                document.getElementById('connectBtn').textContent = 'Connected';
+                document.getElementById('connectBtn').disabled = true;
+            };
+
+            ws.onmessage = (event) => {
+                const message = JSON.parse(event.data);
+                handleServerMessage(message);
+            };
+
+            ws.onclose = () => {
+                addLog('Server disconnected', 'error');
+                setTimeout(connectServer, 5000);
+            };
+
+            ws.onerror = (error) => {
+                addLog('WebSocket error', 'error');
+            };
+        }
+
+        function handleServerMessage(message) {
+            switch (message.type) {
+                case 'welcome':
+                    addLog(`Connected as ${message.client_id}`, 'info');
+                    break;
+                case 'download_started':
+                    addLog(`Download started: ${message.repo}`, 'info');
+                    updateStats();
+                    break;
+                case 'download_progress':
+                    updateDownloadProgress(message);
+                    break;
+                case 'download_complete':
+                    addLog(`Download complete: ${message.repo}`, 'success');
+                    updateStats();
+                    break;
+                case 'download_error':
+                    addLog(`Download error: ${message.error}`, 'error');
+                    updateStats();
+                    break;
+            }
+        }
+
+        function startDownload() {
+            const repo = document.getElementById('repoInput').value;
+            const filter = document.getElementById('filterInput').value;
+            const token = document.getElementById('tokenInput').value;
+
+            if (!repo) {
+                addLog('Please enter a repository ID', 'error');
+                return;
+            }
+
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({
+                    command: 'download',
+                    repo: repo,
+                    filter: filter,
+                    token: token
+                }));
+                addLog(`Queuing download: ${repo}`, 'info');
+            } else {
+                addLog('Not connected to server', 'error');
+            }
+        }
+
+        function addLog(message, type = 'info') {
+            const logs = document.getElementById('logs');
+            const timestamp = new Date().toLocaleTimeString();
+            const entry = document.createElement('div');
+            entry.className = `log-entry ${type}`;
+            entry.textContent = `[${timestamp}] [${type.toUpperCase()}] ${message}`;
+            logs.appendChild(entry);
+            logs.scrollTop = logs.scrollHeight;
+        }
+
+        function updateStats() {
+            // This would be updated from server data
+            document.getElementById('totalModels').textContent = downloads.size;
+            document.getElementById('downloadingCount').textContent = 
+                Array.from(downloads.values()).filter(d => d.status === 'downloading').length;
+            document.getElementById('completeCount').textContent = 
+                Array.from(downloads.values()).filter(d => d.status === 'complete').length;
+        }
+
+        function formatSize(bytes) {
+            const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
+            if (bytes === 0) return '0 B';
+            const i = Math.floor(Math.log(bytes) / Math.log(1024));
+            return `${(bytes / Math.pow(1024, i)).toFixed(1)} ${sizes[i]}`;
+        }
+
+        // Auto-connect on page load
+        window.addEventListener('load', () => {
+            setTimeout(connectServer, 1000);
+        });
+    </script>
+</body>
+</html>
