@@ -327,10 +327,103 @@ Examples:
         }
     }
 
-    private static Task<int> AnalyzeCommand(string[] args)
+    private static async Task<int> AnalyzeCommand(string[] args)
     {
-        Console.WriteLine("Analyze command - coming soon");
-        return Task.FromResult(0);
+        var repo = args.FirstOrDefault(a => !a.StartsWith("--")) ?? "";
+        if (string.IsNullOrEmpty(repo))
+        {
+            Console.WriteLine("Usage: hfdownloader analyze <owner/repo>");
+            Console.WriteLine("Analyzes a repository: detects type (GGUF/Transformers/Diffusers/LoRA)");
+            Console.WriteLine("and, for GGUF models, reads the header to report architecture,");
+            Console.WriteLine("parameters, quantization and estimated RAM.");
+            return 1;
+        }
+
+        var cfg = new Settings();
+        var api = new HuggingFaceApi(new HttpClient(), cfg.Endpoint);
+        var job = new Job(repo);
+
+        var files = new List<(string Path, long Size, bool Lfs)>();
+        try
+        {
+            await foreach (var node in api.WalkTree(job, cfg.Token))
+            {
+                if (node.Type is "file" or "blob")
+                    files.Add((node.Path, node.Size, node.Lfs != null));
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error: {ex.Message}");
+            return 1;
+        }
+
+        var type = GgufAnalyzer.DetectType(files.Select(f => f.Path));
+        var totalSize = files.Sum(f => f.Size);
+
+        Console.WriteLine($"Repository: {repo}");
+        Console.WriteLine($"Type:       {GgufAnalyzer.TypeName(type)} ({GgufAnalyzer.TypeDescription(type)})");
+        Console.WriteLine($"Files:      {files.Count}");
+        Console.WriteLine($"Total Size: {FormatSize(totalSize)}");
+        Console.WriteLine();
+
+        if (type == GgufAnalyzer.RepoType.Gguf)
+        {
+            foreach (var f in files.Where(f => f.Path.ToLower().EndsWith(".gguf") || f.Path.ToLower().EndsWith(".ggml")))
+            {
+                Console.WriteLine($"GGUF file: {f.Path}");
+                var info = await FetchGgufHeader(api, job, f.Path, f.Lfs);
+                if (info == null)
+                {
+                    Console.WriteLine("  (could not read GGUF header)");
+                    continue;
+                }
+                var quant = info.FileType >= 0 ? GgufAnalyzer.FileTypeName(info.FileType) : "?";
+                var ram = GgufAnalyzer.EstimateRam(info);
+                Console.WriteLine($"  Version: {info.Version} | Tensors: {info.TensorCount}");
+                Console.WriteLine($"  Architecture: {info.Architecture}");
+                if (!string.IsNullOrEmpty(info.Name))
+                    Console.WriteLine($"  Name: {info.Name}");
+                Console.WriteLine($"  Parameters: {info.ParameterCount:N0}");
+                Console.WriteLine($"  Quantization: {quant}");
+                if (info.ContextLength > 0)
+                    Console.WriteLine($"  Context length: {info.ContextLength:N0}");
+                if (ram > 0)
+                    Console.WriteLine($"  RAM estimate: {FormatSize((long)ram)}");
+            }
+        }
+        else
+        {
+            Console.WriteLine("Files:");
+            foreach (var f in files.Take(20))
+                Console.WriteLine($"  {f.Path} ({FormatSize(f.Size)})");
+            if (files.Count > 20)
+                Console.WriteLine($"  ... and {files.Count - 20} more files");
+        }
+        return 0;
+    }
+
+    /// <summary>
+    /// Reads the first 64 KiB of a GGUF file over HTTP Range and parses the header.
+    /// </summary>
+    private static async Task<GgufAnalyzer.GgufInfo?> FetchGgufHeader(HuggingFaceApi api, Job job, string relPath, bool isLfs)
+    {
+        try
+        {
+            var url = isLfs ? api.LfsUrl(job, relPath) : api.RawUrl(job, relPath);
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
+            req.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(0, 16 * 1024 * 1024 - 1);
+            using var http = new HttpClient();
+            using var resp = await http.SendAsync(req);
+            if (!resp.IsSuccessStatusCode)
+                return null;
+            var bytes = await resp.Content.ReadAsByteArrayAsync();
+            return GgufAnalyzer.ParseHeader(bytes);
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private static async Task<int> ServeCommand(string[] args)

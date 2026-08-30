@@ -507,15 +507,74 @@ public class Server : IDisposable
             var repoInfo = await api.FetchRepoInfo(job, _config.Token, CancellationToken.None);
             var files = new List<object>();
             await foreach (var node in api.WalkTree(job, _config.Token, CancellationToken.None))
-                files.Add(new { path = node.Path, type = node.Type, size = node.Size, lfs = node.Lfs != null });
+            {
+                if (node.Type is "file" or "blob")
+                    files.Add(new { path = node.Path, type = node.Type, size = node.Size, lfs = node.Lfs != null });
+            }
+
+            var paths = files.Cast<dynamic>().Select(f => (string)f.path).ToList();
+            var type = GgufAnalyzer.DetectType(paths);
+            var totalSize = files.Cast<dynamic>().Sum(f => (long)f.size);
+
+            object? gguf = null;
+            if (type == GgufAnalyzer.RepoType.Gguf)
+            {
+                var ggufFile = paths.FirstOrDefault(f => f.ToLower().EndsWith(".gguf") || f.ToLower().EndsWith(".ggml"));
+                if (ggufFile != null)
+                {
+                    var isLfs = files.Cast<dynamic>().Any(f => (string)f.path == ggufFile && (bool)f.lfs);
+                    var info = await FetchGgufHeader(api, job, ggufFile, isLfs);
+                    if (info != null)
+                    {
+                        gguf = new
+                        {
+                            file = ggufFile,
+                            version = info.Version,
+                            tensors = info.TensorCount,
+                            architecture = info.Architecture,
+                            name = info.Name,
+                            parameters = info.ParameterCount,
+                            fileType = info.FileType >= 0 ? GgufAnalyzer.FileTypeName(info.FileType) : (string?)null,
+                            contextLength = info.ContextLength,
+                            ramBytes = (long)GgufAnalyzer.EstimateRam(info),
+                        };
+                    }
+                }
+            }
+
             return JsonSerializer.Serialize(new
             {
                 repo,
+                type = GgufAnalyzer.TypeName(type),
+                typeDescription = GgufAnalyzer.TypeDescription(type),
+                commit = repoInfo.Sha,
                 FileCount = files.Count,
-                repoInfo.Sha,
+                TotalSize = totalSize,
+                Files = files.Take(200),
+                gguf,
             });
         }
         catch (Exception ex) { return JsonSerializer.Serialize(new { error = ex.Message }); }
+    }
+
+    private static async Task<GgufAnalyzer.GgufInfo?> FetchGgufHeader(HuggingFaceApi api, Job job, string relPath, bool isLfs)
+    {
+        try
+        {
+            var url = isLfs ? api.LfsUrl(job, relPath) : api.RawUrl(job, relPath);
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
+            req.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(0, 16 * 1024 * 1024 - 1);
+            using var http = new HttpClient();
+            using var resp = await http.SendAsync(req);
+            if (!resp.IsSuccessStatusCode)
+                return null;
+            var bytes = await resp.Content.ReadAsByteArrayAsync();
+            return GgufAnalyzer.ParseHeader(bytes);
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private async Task HandleWebSocket(TcpClient client, Dictionary<string, string> headers)
