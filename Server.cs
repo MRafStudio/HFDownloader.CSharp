@@ -551,6 +551,19 @@ public class Server : IDisposable
         return list.Count > 0 ? list.ToArray() : null;
     }
 
+    private static string FormatHumanSize(long bytes)
+    {
+        string[] sizes = { "B", "KB", "MB", "GB", "TB" };
+        double val = bytes;
+        int i = 0;
+        while (val >= 1024 && i < sizes.Length - 1)
+        {
+            val /= 1024;
+            i++;
+        }
+        return $"{val:F1} {sizes[i]}";
+    }
+
     private async Task<string> HandleAnalyzeJson(string repo)
     {
         try
@@ -597,6 +610,31 @@ public class Server : IDisposable
                 }
             }
 
+            var branch = job.Revision;
+            var isDataset = job.IsDataset;
+            var analyzedAt = DateTime.UtcNow;
+
+            var refs = new List<string>();
+            try
+            {
+                using var refHttp = new HttpClient();
+                using var refResp = await refHttp.GetAsync($"{_config.Endpoint}/api/models/{repo}/branches");
+                if (refResp.IsSuccessStatusCode)
+                {
+                    var arr = JsonSerializer.Deserialize<List<Dictionary<string, object?>>>(await refResp.Content.ReadAsStringAsync());
+                    if (arr != null)
+                        refs = arr
+                            .Where(b => b.TryGetValue("name", out var nm) && nm != null)
+                            .Select(b => b["name"]!.ToString()!)
+                            .ToList();
+                }
+            }
+            catch { }
+            if (refs.Count == 0) refs.Add("main");
+
+            var cliCommand = $"hfdownloader download {repo}";
+            var cliCommandFull = cliCommand;
+
             return JsonSerializer.Serialize(new
             {
                 repo,
@@ -605,6 +643,13 @@ public class Server : IDisposable
                 commit = repoInfo.Sha,
                 fileCount = files.Count,
                 totalSize = totalSize,
+                totalSizeHuman = FormatHumanSize(totalSize),
+                branch,
+                isDataset,
+                analyzedAt,
+                refs,
+                cliCommand,
+                cliCommandFull,
                 files = files.Take(200),
                 gguf,
                 selectableItems = type == GgufAnalyzer.RepoType.Gguf
