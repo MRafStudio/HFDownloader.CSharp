@@ -38,6 +38,10 @@ public static class Cli
                 return await RebuildCommand(args.Skip(1).ToArray());
             if (command == "mirror")
                 return await MirrorCommand(args.Skip(1).ToArray());
+            if (command == "config")
+                return await ConfigCommand(args.Skip(1).ToArray());
+            if (command == "proxy")
+                return await ProxyCommand(args.Skip(1).ToArray());
             if (command == "serve")
                 return await ServeCommand(args.Skip(1).ToArray());
             if (command == "version" || command == "--version" || command == "-v")
@@ -67,6 +71,8 @@ Commands:
   analyze        Analyze a downloaded repository
   rebuild        Rebuild cache symlinks (friendly view) from hub blobs
   mirror         Manage mirror targets (list/add/remove/resolve)
+  config         Manage configuration (init/path/show/set)
+  proxy          Show and test proxy (info/test)
   serve          Start the web server (API + WebSocket + Dashboard)
   version        Show version information
   help           Show this help message
@@ -552,6 +558,80 @@ return 0;
                 return 0;
             default:
                 Console.WriteLine($"Unknown mirror subcommand '{sub}'. Use: list, add, remove, diff, push, pull");
+                return 1;
+        }
+    }
+
+    /// <summary>
+    /// Manage configuration file (init/path/show).
+    /// </summary>
+    private static Task<int> ConfigCommand(string[] args)
+    {
+        var sub = args.FirstOrDefault()?.ToLowerInvariant() ?? "show";
+        switch (sub)
+        {
+            case "init":
+                ConfigManager.Init();
+                Console.WriteLine($"Created config: {ConfigManager.GetPath()}");
+                return Task.FromResult(0);
+            case "path":
+                Console.WriteLine(ConfigManager.GetPath());
+                return Task.FromResult(0);
+            case "set":
+                if (args.Length < 3) { Console.WriteLine("Usage: hfdownloader config set <key> <value>"); return Task.FromResult(1); }
+                ConfigManager.Set(args[1], string.Join(" ", args.Skip(2)));
+                Console.WriteLine($"Set {args[1]} = {string.Join(" ", args.Skip(2))}");
+                return Task.FromResult(0);
+            case "show":
+                var cfg = ConfigManager.Load();
+                Console.WriteLine($"Config file: {ConfigManager.GetPath()}");
+                if (cfg.Count == 0) { Console.WriteLine("  (not initialized — run 'hfdownloader config init')"); return Task.FromResult(0); }
+                foreach (var (k, v) in cfg)
+                    Console.WriteLine($"  {k}: {(string.IsNullOrEmpty(v) ? "(unset)" : v)}");
+                return Task.FromResult(0);
+            default:
+                Console.WriteLine($"Unknown config subcommand '{sub}'. Use: init, path, show, set");
+                return Task.FromResult(1);
+        }
+    }
+
+    /// <summary>
+    /// Show and test proxy configuration (info/test).
+    /// </summary>
+    private static async Task<int> ProxyCommand(string[] args)
+    {
+        var sub = args.FirstOrDefault()?.ToLowerInvariant() ?? "info";
+        var cfg = ConfigManager.Load();
+        var proxyUrl = cfg.TryGetValue("proxy", out var p) && !string.IsNullOrEmpty(p)
+            ? p
+            : Environment.GetEnvironmentVariable("HTTPS_PROXY") ?? Environment.GetEnvironmentVariable("HTTP_PROXY");
+
+        switch (sub)
+        {
+            case "info":
+                Console.WriteLine(proxyUrl == null ? "Proxy: (not configured)" : $"Proxy: {proxyUrl}");
+                return 0;
+            case "test":
+                if (string.IsNullOrEmpty(proxyUrl))
+                {
+                    Console.WriteLine("No proxy configured. Set it with 'hfdownloader config set proxy <url>' or HTTPS_PROXY env.");
+                    return 1;
+                }
+                try
+                {
+                    using var handler = new HttpClientHandler { Proxy = new System.Net.WebProxy(proxyUrl), UseProxy = true };
+                    using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(20) };
+                    using var resp = await http.GetAsync("https://huggingface.co/api/health");
+                    Console.WriteLine($"Proxy OK: {proxyUrl} -> {resp.StatusCode}");
+                    return 0;
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"Proxy FAILED: {proxyUrl} -> {ex.Message}");
+                    return 1;
+                }
+            default:
+                Console.WriteLine($"Unknown proxy subcommand '{sub}'. Use: info, test");
                 return 1;
         }
     }
