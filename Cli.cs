@@ -10,7 +10,7 @@ public static class Cli
 {
     private static readonly string Version = "1.0.0";
 
-    public static async Task<int> Main(string[] args)
+    public static async Task<int> Run(string[] args)
     {
         if (args.Length == 0 || args[0] is "--help" or "-h" or "help")
         {
@@ -532,11 +532,11 @@ Examples:
                 switch (key)
                 {
                     case "port" or "p": opts.Port = int.Parse(value ?? "8080"); break;
-                    case "addr": opts.Addr = value; break;
+                    case "addr": opts.Addr = value ?? ""; break;
                     case "token": opts.Token = value; break;
-                    case "models-dir": opts.ModelsDir = value; break;
-                    case "datasets-dir": opts.DatasetsDir = value; break;
-                    case "cache-dir": opts.CacheDir = value; break;
+                    case "models-dir": opts.ModelsDir = value ?? ""; break;
+                    case "datasets-dir": opts.DatasetsDir = value ?? ""; break;
+                    case "cache-dir": opts.CacheDir = value ?? ""; break;
                     case "local-dir": opts.LocalDir = value; break;
                     case "auth-user": opts.AuthUser = value; break;
                     case "auth-pass": opts.AuthPass = value; break;
@@ -646,7 +646,7 @@ Examples:
                     case "revision": opts.Revision = value; break;
                     case "dataset": opts.Dataset = true; break;
                     case "filter": opts.Filters ??= []; AddFilter(opts, value); break;
-                    case "exclude": opts.Excludes ??= []; opts.Excludes = opts.Excludes.Append(value).ToArray(); break;
+                    case "exclude": opts.Excludes ??= []; opts.Excludes = opts.Excludes.Append(value ?? "").ToArray(); break;
                     case "exact": opts.Exact = true; break;
                     case "output" or "o": opts.Output = value; break;
                     case "token": opts.Token = value; break;

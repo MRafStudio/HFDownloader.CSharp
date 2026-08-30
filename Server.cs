@@ -74,7 +74,7 @@ public class Server : IDisposable
             try
             {
                 var tcpClient = await listener.AcceptTcpClientAsync(ct);
-                Task.Run(() => HandleRequestAsync(tcpClient, ct), ct);
+                _ = Task.Run(() => HandleRequestAsync(tcpClient, ct), ct);
             }
             catch (OperationCanceledException) { break; }
             catch (ObjectDisposedException) { break; }
@@ -432,9 +432,9 @@ public class Server : IDisposable
         var revision = data.GetValueOrDefault("revision")?.ToString() ?? "main";
         var isDataset = data.GetValueOrDefault("is_dataset")?.ToString() == "true";
         var filtersObj = data.GetValueOrDefault("filters") as List<object>;
-        var filters = filtersObj?.Select(x => x?.ToString()).Where(x => x != null).ToArray();
+        var filters = filtersObj?.Select(x => x?.ToString()).Where(x => x is not null).Select(x => x!).ToArray();
         var excludesObj = data.GetValueOrDefault("excludes") as List<object>;
-        var excludes = excludesObj?.Select(x => x?.ToString()).Where(x => x != null).ToArray();
+        var excludes = excludesObj?.Select(x => x?.ToString()).Where(x => x is not null).Select(x => x!).ToArray();
         var exactMatch = data.GetValueOrDefault("exact_match")?.ToString() == "true";
         var job = _jobManager.CreateJob(repo, revision, isDataset, filters, excludes, exactMatch);
         _wsHub.Broadcast(WsMessage.JobCreated(job));

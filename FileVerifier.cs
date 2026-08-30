@@ -36,7 +36,7 @@ public class APIError : Exception
 {
     public int StatusCode { get; }
     public string Status { get; }
-    public string Message { get; }
+    public new string Message { get; }
     public string URL { get; }
 
     public APIError(int statusCode, string status, string message, string url)

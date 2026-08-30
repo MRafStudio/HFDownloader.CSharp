@@ -4,4 +4,4 @@
 using HFDownloader.CSharp;
 
 // Entry point for hfdownloader CLI
-return await Cli.Main(args);
+return await Cli.Run(args);

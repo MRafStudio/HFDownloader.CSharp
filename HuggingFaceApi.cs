@@ -162,7 +162,7 @@ public class HuggingFaceApi
         return new RepoInfo(
             Sha: root.GetProperty("sha").GetString() ?? "",
             LastModified: root.GetProperty("lastModified").GetString() ?? "",
-            CommitUrl: root.TryGetProperty("commitUrl", out var cu) ? cu.GetString() : "",
+            CommitUrl: root.TryGetProperty("commitUrl", out var cu) ? cu.GetString() ?? "" : "",
             Commits: root.TryGetProperty("commits", out var cl) ? cl.GetArrayLength() : 0
         );
     }

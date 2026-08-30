@@ -187,7 +187,7 @@ public static class HFCache
                 var snapshotVersions = new List<string>();
                 if (Directory.Exists(snapshotsDir))
                 {
-                    snapshotVersions = Directory.GetDirectories(snapshotsDir).Select(Path.GetFileName).ToList();
+                    snapshotVersions = Directory.GetDirectories(snapshotsDir).Select(p => Path.GetFileName(p) ?? "").ToList();
                 }
 
                 repos.Add(new CacheInfo(

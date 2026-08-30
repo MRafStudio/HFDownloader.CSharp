@@ -368,6 +368,8 @@ public class Downloader : IDisposable
                 await Task.Delay(delay, ct);
             }
 
+            try
+            {
             using var request = new HttpRequestMessage(HttpMethod.Get, item.URL);
             if (!string.IsNullOrEmpty(_cfg.Token))
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _cfg.Token);
@@ -391,8 +393,15 @@ public class Downloader : IDisposable
 
             return; // Success
         }
-
-        throw new InvalidOperationException($"Failed to download part {start}-{end} of {item.RelativePath}");
+        catch (Exception ex) when (attempt < retryCount && !ct.IsCancellationRequested)
+        {
+            _logger.Warn("Downloader", $"Part {start}-{end} failed (attempt {attempt + 1} of {retryCount + 1}): {ex.Message}");
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException($"Failed to download part {start}-{end} of {item.RelativePath}: {ex.Message}", ex);
+        }
+        }
     }
 
     /// <summary>

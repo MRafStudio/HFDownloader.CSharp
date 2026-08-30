@@ -55,7 +55,6 @@ public static class SmartDL
             using var fs = File.OpenRead(filePath);
             var header = new byte[4];
             fs.ReadExactly(header);
-                return false;
 
             // GGUF magic: "GGUF"
             return header[0] == 0x47 && header[1] == 0x47 && header[2] == 0x55 && header[3] == 0x46;
