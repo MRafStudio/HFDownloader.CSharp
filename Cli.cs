@@ -427,7 +427,22 @@ Examples:
             if (files.Count > 20)
                 Console.WriteLine($"  ... and {files.Count - 20} more files");
         }
-        return 0;
+                if (type == GgufAnalyzer.RepoType.Gguf)
+        {
+            var table = GgufAnalyzer.BuildQuantizationTable(
+                files.Where(f => f.Path.ToLowerInvariant().EndsWith(".gguf")).Select(f => (f.Path, f.Size)));
+            if (table.Count > 0)
+            {
+                Console.WriteLine();
+                Console.WriteLine("Available Quantizations:");
+                Console.WriteLine($"  {"OPTION",-14} {"SIZE",12} {"RAM",12} {"QUALITY",-7} FILTER");
+                Console.WriteLine($"  {"------------",-14} {"------------",12} {"------------",12} {"-------",-7} ------");
+                foreach (var q in table)
+                    Console.WriteLine($"  {q.Category,-14} {FormatSize(q.SizeBytes),12} {FormatSize(q.RamBytes),12} {q.Stars,-7} -F {q.Filter}");
+            }
+        }
+
+return 0;
     }
 
     /// <summary>

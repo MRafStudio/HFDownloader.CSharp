@@ -142,4 +142,38 @@ public class GgufAnalyzerTests
         Assert.NotNull(info);
         Assert.Equal("gpt2", info!.Architecture);
     }
+
+
+    [Fact]
+    public void BuildQuantizationTable_DetectsCategoryAndRam()
+    {
+        var table = GgufAnalyzer.BuildQuantizationTable(new[]
+        {
+            ("models/qwen2.5-0.5b-instruct-q4_k_m.gguf", 100L * 1024 * 1024),
+            ("models/qwen2.5-0.5b-instruct-fp16.gguf", 900L * 1024 * 1024),
+            ("models/weird-name.gguf", 50L * 1024),
+        });
+        Assert.Equal(3, table.Count);
+        var q4 = table[0];
+        Assert.Equal("Q4_K_M", q4.Category);
+        Assert.Equal(200L * 1024 * 1024, q4.RamBytes); // size * 2
+        Assert.Equal("q4_k_m", q4.Filter);
+        Assert.Equal(4, q4.Quality);
+        var fp16 = table[1];
+        Assert.Equal("F16", fp16.Category);
+        Assert.Equal(5, fp16.Quality);
+        var unknown = table[2];
+        Assert.Equal("Unknown", unknown.Category);
+        Assert.Equal(3, unknown.Quality);
+        Assert.Equal(4, q4.Stars.Count(c => c == '★'));
+        Assert.Equal(5, fp16.Stars.Count(c => c == '★'));
+    }
+
+    [Fact]
+    public void BuildQuantizationTable_EmptyInput_ReturnsEmpty()
+    {
+        var table = GgufAnalyzer.BuildQuantizationTable(Array.Empty<(string, long)>());
+        Assert.Empty(table);
+    }
+
 }

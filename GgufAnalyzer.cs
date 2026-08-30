@@ -332,4 +332,65 @@ public static class GgufAnalyzer
         }
         return p <= d.Length;
     }
+
+
+    /// <summary>
+    /// A selectable quantization option for a GGUF repo (mirrors Go's
+    /// SelectableItem used in the analyze table).
+    /// </summary>
+    public record QuantizationOption(
+        string Category,
+        long SizeBytes,
+        long RamBytes,
+        int Quality,
+        string Filter)
+    {
+        public string Stars => new string('\u2605', Quality) + new string('\u2606', 5 - Quality);
+    }
+
+    /// <summary>
+    /// Builds the quantization table from the repo's GGUF files. Category is
+    /// parsed from the file name (e.g. Q5_K_M); RAM is estimated as 2x the file
+    /// size; quality stars follow a fixed ranking like the Go original.
+    /// </summary>
+    public static List<QuantizationOption> BuildQuantizationTable(IEnumerable<(string Path, long Size)> ggufFiles)
+    {
+        var result = new List<QuantizationOption>();
+        foreach (var (path, size) in ggufFiles)
+        {
+            var cat = DetectQuantization(path);
+            result.Add(new QuantizationOption(cat, size, size * 2, QualityFor(cat), cat.ToLowerInvariant()));
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Detects the quantization category from a file name (e.g. "q5_k_m" -> "Q5_K_M").
+    /// </summary>
+    public static string DetectQuantization(string fileName)
+    {
+        var name = Path.GetFileName(fileName);
+        var m = System.Text.RegularExpressions.Regex.Match(name,
+            @"(?i)(?:[-_.])((?:Q|IQ)\d+(?:_[A-Z0-9]+)*|FP16|FP32|F16|F32|BF16)(?:[-_.])");
+        if (m.Success)
+        {
+            var cat = m.Groups[1].Value.ToUpperInvariant();
+            return cat switch { "FP16" => "F16", "FP32" => "F32", _ => cat };
+        }
+        return "Unknown";
+    }
+
+    /// <summary>
+    /// Quality ranking (1-5 stars) for a quantization category.
+    /// </summary>
+    public static int QualityFor(string category)
+    {
+        var c = category.ToUpperInvariant();
+        if (c.StartsWith("IQ") || c.StartsWith("Q2")) return 1;
+        if (c.StartsWith("Q3")) return 2;
+        if (c.StartsWith("Q4_0") || c.StartsWith("Q4_1")) return 3;
+        if (c.StartsWith("Q4")) return 4;
+        if (c.StartsWith("Q5") || c.StartsWith("Q6") || c.StartsWith("Q8") || c.StartsWith("F16") || c.StartsWith("F32") || c.StartsWith("BF16")) return 5;
+        return 3; // Unknown
+    }
 }

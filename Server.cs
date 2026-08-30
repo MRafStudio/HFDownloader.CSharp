@@ -485,10 +485,12 @@ public class Server : IDisposable
             var plan = await PlanBuilder.PlanRepo(job, settings, api, CancellationToken.None);
             return JsonSerializer.Serialize(new
             {
-                plan.Commit,
-                TotalFiles = plan.Items.Count,
-                TotalSize = plan.Items.Sum(i => i.Size),
-                Files = plan.Items.Select(i => new
+                repo = job.Repo,
+                revision = job.Revision,
+                commit = plan.Commit,
+                totalFiles = plan.Items.Count,
+                totalSize = plan.Items.Sum(i => i.Size),
+                files = plan.Items.Select(i => new
                 {
                     path = i.RelativePath,
                     size = i.Size,
@@ -601,10 +603,15 @@ public class Server : IDisposable
                 type = GgufAnalyzer.TypeName(type),
                 typeDescription = GgufAnalyzer.TypeDescription(type),
                 commit = repoInfo.Sha,
-                FileCount = files.Count,
-                TotalSize = totalSize,
-                Files = files.Take(200),
+                fileCount = files.Count,
+                totalSize = totalSize,
+                files = files.Take(200),
                 gguf,
+                selectableItems = type == GgufAnalyzer.RepoType.Gguf
+                    ? GgufAnalyzer.BuildQuantizationTable(files.Cast<dynamic>().Select(f => ((string)f.path, (long)f.size)).Where(t => t.Item1.ToLower().EndsWith(".gguf")))
+                        .Select(q => new { category = q.Category, sizeBytes = q.SizeBytes, ramBytes = q.RamBytes, quality = q.Quality, filter = q.Filter })
+                        .ToList()
+                    : null,
             });
         }
         catch (Exception ex) { return JsonSerializer.Serialize(new { error = ex.Message }); }
