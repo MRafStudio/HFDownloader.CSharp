@@ -271,6 +271,12 @@ public class ServerCache
     /// Rebuilds the friendly view (symlinks) from the hub cache.
     /// </summary>
     public Dictionary<string, object> RebuildCache(string cacheDir, bool clean = false)
+        => RebuildCacheStatic(cacheDir, clean);
+
+    /// <summary>
+    /// Rebuilds the friendly view (symlinks) from the hub cache (static, CLI-friendly).
+    /// </summary>
+        public static Dictionary<string, object> RebuildCacheStatic(string cacheDir, bool clean = false)
     {
         var symlinksCreated = 0;
         var symlinksUpdated = 0;
@@ -280,7 +286,6 @@ public class ServerCache
 
         var hubDir = Path.Combine(cacheDir, "hub");
         if (!Directory.Exists(hubDir))
-        {
             return new Dictionary<string, object>
             {
                 ["success"] = true,
@@ -288,135 +293,67 @@ public class ServerCache
                 ["symlinksCreated"] = 0,
                 ["symlinksUpdated"] = 0,
                 ["orphansRemoved"] = 0,
-                ["errors"] = new List<string>(),
-                ["message"] = "Cache directory does not exist",
+                ["errors"] = errors,
+                ["message"] = "No hub cache found",
             };
-        }
 
         foreach (var repoDir in Directory.GetDirectories(hubDir))
         {
             var dirName = Path.GetFileName(repoDir);
-            if (dirName == null || (!dirName.StartsWith("models--") && !dirName.StartsWith("datasets--")))
+            var isModel = dirName.StartsWith("models--", StringComparison.Ordinal);
+            var isDataset = dirName.StartsWith("datasets--", StringComparison.Ordinal);
+            if (!isModel && !isDataset)
+                continue;
+
+            var repoName = (isModel ? dirName["models--".Length..] : dirName["datasets--".Length..]).Replace("--", "/", StringComparison.Ordinal);
+            var parts = repoName.Split('/', 2);
+            var owner = parts.Length > 0 ? parts[0] : "";
+            var name = parts.Length > 1 ? parts[1] : repoName;
+            if (string.IsNullOrEmpty(owner) || string.IsNullOrEmpty(name))
+                continue;
+
+            var snapshotsDir = Path.Combine(repoDir, "snapshots");
+            if (!Directory.Exists(snapshotsDir))
                 continue;
 
             reposScanned++;
 
-            var (typeStr, repoName) = ParseRepoDirName(dirName);
-            if (typeStr == null || repoName == null)
-                continue;
-
-            var friendlyPath = GetFriendlyPath(cacheDir, typeStr, repoName);
-
-            try
+            foreach (var commitDir in Directory.GetDirectories(snapshotsDir))
             {
-                // Create friendly view directory
-                if (!Directory.Exists(friendlyPath))
+                var commit = Path.GetFileName(commitDir);
+                foreach (var filePath in Directory.GetFiles(commitDir, "*", SearchOption.AllDirectories))
                 {
-                    Directory.CreateDirectory(friendlyPath);
-                    symlinksCreated++;
-                }
-                else
-                {
-                    symlinksUpdated++;
-                }
-
-                // Create snapshots symlink
-                var snapshotsDir = Path.Combine(repoDir, "snapshots");
-                if (Directory.Exists(snapshotsDir))
-                {
-                    var friendlySnapshots = Path.Combine(friendlyPath, "snapshots");
-                    if (Directory.Exists(friendlySnapshots))
-                        Directory.Delete(friendlySnapshots, true);
-
-                    // Create symlink (requires admin/Developer Mode on Windows)
-                    try
+                    var rel = Path.GetRelativePath(commitDir, filePath);
+                    var linkPath = Path.Combine(cacheDir, isModel ? "models" : "datasets", owner, name, rel);
+                    if (File.Exists(linkPath))
                     {
-                        RunCommand("mklink", $"/J \"{friendlySnapshots}\" \"{snapshotsDir}\"");
+                        symlinksUpdated++;
+                        continue;
                     }
-                    catch { /* skip symlinks on Windows without admin */ }
-                }
-
-                // Create refs symlink
-                var refsDir = Path.Combine(repoDir, "refs");
-                if (Directory.Exists(refsDir))
-                {
-                    var friendlyRefs = Path.Combine(friendlyPath, "refs");
-                    if (Directory.Exists(friendlyRefs))
-                        Directory.Delete(friendlyRefs, true);
-
-                    try
-                    {
-                        RunCommand("mklink", $"/J \"{friendlyRefs}\" \"{refsDir}\"");
-                    }
-                    catch { /* skip */ }
-                }
-
-                // Create blobs symlink
-                var blobsDir = Path.Combine(repoDir, "blobs");
-                if (Directory.Exists(blobsDir))
-                {
-                    var friendlyBlobs = Path.Combine(friendlyPath, "blobs");
-                    if (Directory.Exists(friendlyBlobs))
-                        Directory.Delete(friendlyBlobs, true);
-
-                    try
-                    {
-                        RunCommand("mklink", $"/J \"{friendlyBlobs}\" \"{blobsDir}\"");
-                    }
-                    catch { /* skip */ }
-                }
-            }
-            catch (Exception ex)
-            {
-                errors.Add($"{repoName}: {ex.Message}");
-            }
-        }
-
-        // Clean orphans if requested
-        if (clean)
-        {
-            var friendlyDir = Path.Combine(cacheDir, "friendly");
-            if (Directory.Exists(friendlyDir))
-            {
-                foreach (var friendlyRepo in Directory.GetDirectories(friendlyDir))
-                {
-                    var friendlyRepoName = Path.GetFileName(friendlyRepo);
-                    if (friendlyRepoName == null) continue;
-
-                    var (typeStr, repoName) = ParseFriendlyName(friendlyRepoName);
-                    if (typeStr == null || repoName == null) continue;
-
-                    var hubDirName = typeStr == "model" ? $"models--{repoName}--{repoName}" : $"datasets--{repoName}--{repoName}";
-                    var hubPath = Path.Combine(cacheDir, "hub", hubDirName);
-                    if (!Directory.Exists(hubPath))
-                    {
-                        Directory.Delete(friendlyRepo, true);
-                        orphansRemoved++;
-                    }
+                    HFCache.CreateFriendlyLink(cacheDir, owner, name, commit, rel);
+                    if (File.Exists(linkPath))
+                        symlinksCreated++;
+                    else
+                        errors.Add($"{dirName}/{rel}: could not create link");
                 }
             }
         }
-
-        var message = symlinksCreated == 0 && symlinksUpdated == 0
-            ? "Friendly view is up to date"
-            : $"Created {symlinksCreated} symlinks, updated {symlinksUpdated}";
 
         return new Dictionary<string, object>
         {
-            ["success"] = true,
+            ["success"] = errors.Count == 0,
             ["reposScanned"] = reposScanned,
             ["symlinksCreated"] = symlinksCreated,
             ["symlinksUpdated"] = symlinksUpdated,
             ["orphansRemoved"] = orphansRemoved,
             ["errors"] = errors,
-            ["message"] = message,
+            ["message"] = errors.Count == 0
+                ? $"Created {symlinksCreated} symlinks, updated {symlinksUpdated}"
+                : $"Created {symlinksCreated} symlinks, updated {symlinksUpdated}, {errors.Count} errors",
         };
     }
 
-    /// <summary>
-    /// Deletes a repository from the cache with security checks.
-    /// </summary>
-    public Dictionary<string, object> DeleteRepo(string cacheDir, string repo, string repoType = "model")
+public Dictionary<string, object> DeleteRepo(string cacheDir, string repo, string repoType = "model")
     {
         var parts = repo.Split('/', 2);
         if (parts.Length != 2)
@@ -505,14 +442,13 @@ public class ServerCache
 
     private static string GetFriendlyPath(string cacheDir, string typeStr, string repo)
     {
-        var friendlyDir = Path.Combine(cacheDir, "friendly");
+        var friendlyDir = Path.Combine(cacheDir, "models");
         var parts = repo.Split('/', 2);
         var owner = parts.Length > 0 ? parts[0] : "";
         var name = parts.Length > 1 ? parts[1] : repo;
 
-        // Friendly path uses double underscore: owner__name
-        var friendlyName = owner.Replace('/', '_') + "__" + name.Replace('/', '_');
-        return Path.Combine(friendlyDir, friendlyName);
+        // Friendly path mirrors the downloader layout: models/{owner}/{name}
+        return Path.Combine(friendlyDir, owner, name);
     }
 
     private static (string branch, string? commit) GetBranchAndCommit(string repoDir)

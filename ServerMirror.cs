@@ -38,60 +38,43 @@ public class MirrorTargetsConfig
         return Path.Combine(home, ".config", "hfdownloader", "targets.yaml");
     }
 
-    public void Load()
+        public void Load()
     {
         if (!File.Exists(_filePath))
             return;
 
         var content = File.ReadAllText(_filePath);
-        // Parse YAML-like format (skip comments and header)
-        foreach (var line in content.Split('\n'))
+        var lines = content.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None);
+        string? currentName = null;
+        foreach (var line in lines)
         {
             var trimmed = line.Trim();
-            if (string.IsNullOrEmpty(trimmed) || trimmed.StartsWith("#"))
+            if (string.IsNullOrEmpty(trimmed) || trimmed.StartsWith("#") || trimmed == "targets:")
                 continue;
 
-            if (trimmed == "targets:")
+            // "  <name>:" -> new target
+            if (!trimmed.StartsWith("-") && trimmed.EndsWith(":") && !trimmed.StartsWith("path:") && !trimmed.StartsWith("description:"))
+            {
+                currentName = trimmed.TrimEnd(':').Trim();
+                _targets[currentName] = new MirrorTarget();
                 continue;
-
-            if (trimmed.StartsWith("- name:") || trimmed.StartsWith("name:"))
-            {
-                var namePart = trimmed.Replace("name:", "").Trim();
-                // Next line should be path:
-                // Simplified: parse inline format
             }
-        }
 
-        // Simple YAML parser for our format
-        var lines = content.Split('\n');
-        var currentName = "";
-        for (var i = 0; i < lines.Length; i++)
-        {
-            var line = lines[i].Trim();
-            if (string.IsNullOrEmpty(line) || line.StartsWith("#"))
-                continue;
-
-            if (line.StartsWith("name:"))
-            {
-                currentName = line.Substring(5).Trim().Trim('"').Trim('\'');
-            }
-            else if (line.StartsWith("path:") && currentName != "")
-            {
-                var path = line.Substring(5).Trim().Trim('"').Trim('\'');
-                var description = "";
-                // Check for optional description on next lines
-                if (i + 1 < lines.Length && lines[i + 1].Trim().StartsWith("description:"))
-                {
-                    description = lines[i + 1].Trim().Substring(12).Trim().Trim('"').Trim('\'');
-                    i++;
-                }
-                _targets[currentName] = new MirrorTarget { Path = path, Description = description };
-                currentName = "";
-            }
+            if (trimmed.StartsWith("path:") && currentName != null)
+                _targets[currentName].Path = Unquote(trimmed["path:".Length..].Trim());
+            else if (trimmed.StartsWith("description:") && currentName != null)
+                _targets[currentName].Description = Unquote(trimmed["description:".Length..].Trim());
         }
     }
 
-    public void Save()
+    private static string Unquote(string s)
+    {
+        if (s.Length >= 2 && s[0] == '"' && s[^1] == '"')
+            return s[1..^1];
+        return s;
+    }
+
+public void Save()
     {
         var dir = Path.GetDirectoryName(_filePath);
         if (dir != null && !Directory.Exists(dir))

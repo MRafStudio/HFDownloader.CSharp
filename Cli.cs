@@ -1,6 +1,8 @@
 // Copyright 2025 HFDownloader.CSharp
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Text.Json;
+
 namespace HFDownloader.CSharp;
 
 /// <summary>
@@ -32,6 +34,10 @@ public static class Cli
                 return await PlanCommand(args.Skip(1).ToArray());
             if (command == "analyze")
                 return await AnalyzeCommand(args.Skip(1).ToArray());
+            if (command == "rebuild")
+                return await RebuildCommand(args.Skip(1).ToArray());
+            if (command == "mirror")
+                return await MirrorCommand(args.Skip(1).ToArray());
             if (command == "serve")
                 return await ServeCommand(args.Skip(1).ToArray());
             if (command == "version" || command == "--version" || command == "-v")
@@ -59,6 +65,8 @@ Commands:
   info           Show information about a downloaded model/dataset
   plan           Preview download plan without downloading
   analyze        Analyze a downloaded repository
+  rebuild        Rebuild cache symlinks (friendly view) from hub blobs
+  mirror         Manage mirror targets (list/add/remove/resolve)
   serve          Start the web server (API + WebSocket + Dashboard)
   version        Show version information
   help           Show this help message
@@ -465,6 +473,86 @@ return 0;
         catch
         {
             return null;
+        }
+    }
+
+    /// <summary>
+    /// Rebuilds the friendly view (symlinks/hardlinks) from the hub cache.
+    /// </summary>
+    private static Task<int> RebuildCommand(string[] args)
+    {
+        var clean = args.Contains("--clean");
+        var cacheDir = HFCache.GetDefaultCacheDir();
+        for (var i = 0; i < args.Length - 1; i++)
+            if (args[i] == "--cache-dir" && i + 1 < args.Length)
+                cacheDir = args[i + 1];
+
+        Console.WriteLine($"Rebuilding cache at: {cacheDir}");
+        var result = ServerCache.RebuildCacheStatic(cacheDir, clean);
+        Console.WriteLine($"Repos scanned:     {result.GetValueOrDefault("reposScanned")}");
+        Console.WriteLine($"Symlinks created:  {result.GetValueOrDefault("symlinksCreated")}");
+        Console.WriteLine($"Symlinks updated:  {result.GetValueOrDefault("symlinksUpdated")}");
+        Console.WriteLine($"Orphans removed:   {result.GetValueOrDefault("orphansRemoved")}");
+        if (result.TryGetValue("errors", out var errors) && errors is List<string> errs && errs.Count > 0)
+        {
+            Console.WriteLine($"Errors: {errs.Count}");
+            foreach (var e in errs.Take(10))
+                Console.WriteLine($"  {e}");
+        }
+        return Task.FromResult(0);
+    }
+
+    /// <summary>
+    /// Manage mirror targets (list/add/remove/resolve).
+    /// </summary>
+    private static Task<int> MirrorCommand(string[] args) => Task.FromResult(RunMirror(args));
+
+    private static int RunMirror(string[] args)
+    {
+        var sub = args.FirstOrDefault()?.ToLowerInvariant() ?? "list";
+        var mirror = new ServerMirror(new ServerConfig());
+        switch (sub)
+        {
+            case "list":
+                var result = mirror.ListTargets();
+                var list = result.TryGetValue("targets", out var tObj) && tObj is List<Dictionary<string, object?>> tl ? tl : new List<Dictionary<string, object?>>();
+                if (list.Count == 0) { Console.WriteLine("No mirror targets configured."); return 0; }
+                foreach (var t in list)
+                {
+                    var name = t.GetValueOrDefault("name")?.ToString() ?? "?";
+                    var path = t.GetValueOrDefault("path")?.ToString() ?? "";
+                    var descText = t.GetValueOrDefault("description")?.ToString() ?? "";
+                    var exists = t.GetValueOrDefault("exists") is true ? "" : " [MISSING]";
+                    Console.WriteLine($"  {name}  {path}  {(string.IsNullOrEmpty(descText) ? "" : $"({descText})")}{exists}");
+                }
+                return 0;
+            case "add":
+                if (args.Length < 3) { Console.WriteLine("Usage: hfdownloader mirror add <name> <path> [description]"); return 1; }
+                var desc = args.Length > 3 ? string.Join(" ", args.Skip(3)) : "";
+                var addRes = mirror.AddTarget(args[1], args[2], desc);
+                if (addRes.ContainsKey("error")) { Console.WriteLine($"Error: {addRes["error"]}"); return 1; }
+                Console.WriteLine($"Added mirror target '{args[1]}' -> {args[2]}");
+                return 0;
+            case "remove":
+                if (args.Length < 2) { Console.WriteLine("Usage: hfdownloader mirror remove <name>"); return 1; }
+                var rmRes = mirror.RemoveTarget(args[1]);
+                if (rmRes.ContainsKey("error")) { Console.WriteLine($"Error: {rmRes["error"]}"); return 1; }
+                Console.WriteLine($"Removed mirror target '{args[1]}'");
+                return 0;
+            case "diff" or "push" or "pull":
+                if (args.Length < 2) { Console.WriteLine($"Usage: hfdownloader mirror {sub} <target> [revision]"); return 1; }
+                var rev = args.Length > 2 ? args[2] : null;
+                var opRes = sub switch
+                {
+                    "diff" => mirror.MirrorDiff(args[1], rev),
+                    "push" => mirror.MirrorPush(args[1], rev),
+                    _ => mirror.MirrorPull(args[1], rev),
+                };
+                Console.WriteLine(JsonSerializer.Serialize(opRes, new JsonSerializerOptions { WriteIndented = true }));
+                return 0;
+            default:
+                Console.WriteLine($"Unknown mirror subcommand '{sub}'. Use: list, add, remove, diff, push, pull");
+                return 1;
         }
     }
 
