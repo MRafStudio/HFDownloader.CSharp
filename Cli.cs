@@ -42,6 +42,8 @@ public static class Cli
                 return await ConfigCommand(args.Skip(1).ToArray());
             if (command == "proxy")
                 return await ProxyCommand(args.Skip(1).ToArray());
+            if (command == "completion")
+                return await CompletionCommand(args.Skip(1).ToArray());
             if (command == "serve")
                 return await ServeCommand(args.Skip(1).ToArray());
             if (command == "version" || command == "--version" || command == "-v")
@@ -72,6 +74,7 @@ Commands:
   rebuild        Rebuild cache symlinks (friendly view) from hub blobs
   mirror         Manage mirror targets (list/add/remove/resolve)
   config         Manage configuration (init/path/show/set)
+  completion     Generate shell completion (bash/zsh/powershell/fish)
   proxy          Show and test proxy (info/test)
   serve          Start the web server (API + WebSocket + Dashboard)
   version        Show version information
@@ -636,7 +639,53 @@ return 0;
         }
     }
 
-    private static async Task<int> ServeCommand(string[] args)
+        private static Task<int> CompletionCommand(string[] args)
+    {
+        var shell = args.FirstOrDefault()?.ToLowerInvariant() ?? "bash";
+        const string cmds = "download list info plan analyze rebuild mirror config proxy serve version help";
+        switch (shell)
+        {
+            case "bash":
+                Console.WriteLine((
+                    "#!/usr/bin/env bash\n" +
+                    "# bash completion for hfdownloader\n" +
+                    "_hfdownloader() {\n" +
+                    "    local cur\n" +
+                    "    cur=\"${COMP_WORDS[COMP_CWORD]}\"\n" +
+                    "    if [ \"$COMP_CWORD\" -eq 1 ]; then\n" +
+                    "        COMPREPLY=( $(compgen -W \"__CMDS__\" -- \"$cur\") )\n" +
+                    "    fi\n" +
+                    "    return 0\n" +
+                    "}\n" +
+                    "complete -F _hfdownloader hfdownloader hf.exe\n").Replace("__CMDS__", cmds));
+                break;
+            case "zsh":
+                Console.WriteLine((
+                    "#compdef hfdownloader\n" +
+                    "_hfdownloader() { _arguments '1:command:(__CMDS__)' }\n" +
+                    "compdef _hfdownloader hfdownloader hf.exe\n").Replace("__CMDS__", cmds));
+                break;
+            case "powershell":
+                Console.WriteLine((
+                    "Register-ArgumentCompleter -Native -CommandName hfdownloader,hf.exe -ScriptBlock {\n" +
+                    "    param($wordToComplete, $commandAst, $cursorPosition)\n" +
+                    "    \"__CMDS__\" -split ' ' | Where-Object { $_ -like \"$wordToComplete*\" } |\n" +
+                    "        ForEach-Object { [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_) }\n" +
+                    "}\n").Replace("__CMDS__", cmds));
+                break;
+            case "fish":
+                Console.WriteLine((
+                    "complete -c hfdownloader -f -n '__fish_use_subcommand' -a '__CMDS__'\n" +
+                    "complete -c hf.exe -f -n '__fish_use_subcommand' -a '__CMDS__'\n").Replace("__CMDS__", cmds));
+                break;
+            default:
+                Console.Error.WriteLine($"Unknown shell '{shell}'. Use: bash, zsh, powershell, fish");
+                return Task.FromResult(1);
+        }
+        return Task.FromResult(0);
+    }
+
+private static async Task<int> ServeCommand(string[] args)
     {
         var opts = ParseServeOptions(args);
         var logger = new ConsoleLogger("CLI", LogLevel.Info);
