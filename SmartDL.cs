@@ -54,7 +54,7 @@ public static class SmartDL
         {
             using var fs = File.OpenRead(filePath);
             var header = new byte[4];
-            if (fs.Read(header, 0, 4) != 4)
+            fs.ReadExactly(header);
                 return false;
 
             // GGUF magic: "GGUF"
@@ -75,20 +75,20 @@ public static class SmartDL
         {
             using var fs = File.OpenRead(filePath);
             var header = new byte[4];
-            fs.Read(header, 0, 4); // Skip "GGUF"
+            fs.ReadExactly(header); // Skip "GGUF"
 
             // Read version
             var versionBytes = new byte[4];
-            fs.Read(versionBytes, 0, 4);
+            fs.ReadExactly(versionBytes);
             var version = BinaryPrimitives.ReadInt32LittleEndian(versionBytes);
 
             // Read tensor count and metadata kv count
             var tensorCountBytes = new byte[8];
-            fs.Read(tensorCountBytes, 0, 8);
+            fs.ReadExactly(tensorCountBytes);
             var tensorCount = BinaryPrimitives.ReadInt64LittleEndian(tensorCountBytes);
 
             var metadataKvCountBytes = new byte[8];
-            fs.Read(metadataKvCountBytes, 0, 8);
+            fs.ReadExactly(metadataKvCountBytes);
             var metadataKvCount = BinaryPrimitives.ReadInt64LittleEndian(metadataKvCountBytes);
 
             return new

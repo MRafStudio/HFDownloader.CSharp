@@ -18,12 +18,12 @@
 ### Что включено:
 
 - **CLI** — `download`, `list`, `info`, `plan`, `analyze`, `serve`, `version`
-- **HTTP Server** — REST API + WebSocket (21 endpoint)
+- **HTTP Server** — REST API + WebSocket (16 endpoint: health, download, jobs, settings, plan, analyze, cache, mirror, ws)
 - **Cache API** — управление кэшем моделей (4 endpoint)
 - **Mirror API** — зеркалирование между репозиториями (6 endpoint)
 - **Download Engine** — параллельное скачивание, верификация SHA256, retry
 - **SmartDL** — мультипарт загрузка с чанками
-- **GGUF Analyzer** — анализ GGUF моделей
+- **GGUF Analyzer** — анализ GGUF моделей (архитектура, параметры, квантование, RAM-оценка)
 - **Logger** — система логирования (Test/Null/Console)
 - **Tests** — 56 unit-тестов (xUnit)
 

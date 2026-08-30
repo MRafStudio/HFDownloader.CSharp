@@ -765,7 +765,23 @@ public class Server : IDisposable
 
     private static async Task SendJsonRaw(TcpClient client, int status, string json)
     {
-        var statusText = status switch { 200 => "OK", 204 => "No Content", 400 => "Bad Request", 404 => "Not Found", 500 => "Error" };
+        var statusText = status switch
+        {
+            0 => "OK",
+            200 => "OK",
+            201 => "Created",
+            202 => "Accepted",
+            204 => "No Content",
+            301 => "Moved Permanently",
+            400 => "Bad Request",
+            401 => "Unauthorized",
+            403 => "Forbidden",
+            404 => "Not Found",
+            409 => "Conflict",
+            422 => "Unprocessable Entity",
+            500 => "Internal Server Error",
+            _ => "Internal Server Error",
+        };
         var resp = $"HTTP/1.1 {status} {statusText}\r\nContent-Type: application/json\r\nContent-Length: {json.Length}\r\nConnection: close\r\n\r\n{json}";
         await client.GetStream().WriteAsync(Encoding.UTF8.GetBytes(resp));
     }

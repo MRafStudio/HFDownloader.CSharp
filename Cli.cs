@@ -106,6 +106,33 @@ Examples:
         var opts = ParseDownloadOptions(args);
         var logger = new ConsoleLogger("CLI", LogLevel.Info);
 
+        if (args.Contains("--help") || args.Contains("-h"))
+        {
+            Console.WriteLine("Usage: hfdownloader download [options]");
+            Console.WriteLine("Download a model (or dataset) from the HuggingFace Hub.");
+            Console.WriteLine();
+            Console.WriteLine("Options:");
+            Console.WriteLine("  --repo <owner/repo>     Repository to download (required)");
+            Console.WriteLine("  --revision <rev>        Branch, tag or commit SHA (default: main)");
+            Console.WriteLine("  --filter <pattern>      Only download files matching substring (repeatable)");
+            Console.WriteLine("  --exclude <pattern>     Skip files matching substring (repeatable)");
+            Console.WriteLine("  --exact-match           Match whole segments instead of substrings");
+            Console.WriteLine("  --append-filter-subdir  Put filtered files into a subdirectory");
+            Console.WriteLine("  --dataset               Download a dataset instead of a model");
+            Console.WriteLine("  --output <dir>          HF cache dir (default: ~/.cache/huggingface or HF_HOME)");
+            Console.WriteLine("  --token <token>         HF access token for private repos");
+            Console.WriteLine("  --endpoint <url>        Custom HF endpoint (default: https://huggingface.co)");
+            Console.WriteLine("  --proxy <url>           HTTP/SOCKS5 proxy for downloads");
+            Console.WriteLine("  --concurrency <n>       Parallel connections per file (default: 8)");
+            Console.WriteLine("  --retries <n>           HTTP retry count (default: 4)");
+            Console.WriteLine("  --max-downloads <n>     Max simultaneous file downloads");
+            Console.WriteLine();
+            Console.WriteLine("Examples:");
+            Console.WriteLine("  hfdownloader download --repo TheBloke/Mistral-7B-Instruct-v0.2-GGUF");
+            Console.WriteLine("  hfdownloader download --repo o/r --filter q4_k_m --exclude onnx");
+            return 0;
+        }
+
         if (string.IsNullOrEmpty(opts.Repo))
         {
             Console.Error.WriteLine("Error: --repo is required");
