@@ -171,7 +171,7 @@ Examples:
 
     private static async Task<int> ListCommand(string[] args)
     {
-        var cacheDir = args.Length > 0 ? args[0] : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cache", "huggingface");
+        var cacheDir = args.Length > 0 ? args[0] : HFCache.GetDefaultCacheDir();
 
         if (!Directory.Exists(cacheDir))
         {
@@ -249,7 +249,7 @@ Examples:
             return 1;
         }
 
-        var cacheDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cache", "huggingface");
+        var cacheDir = HFCache.GetDefaultCacheDir();
         var manifestPath = Path.Combine(cacheDir, "models", parts[0], parts[1], "hfd.yaml");
 
         if (!File.Exists(manifestPath))

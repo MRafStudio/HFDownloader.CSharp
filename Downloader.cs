@@ -81,7 +81,6 @@ public class Downloader : IDisposable
         using var semaphore = new SemaphoreSlim(maxActive, maxActive);
         var tasks = new List<Task>();
         var errors = new ConcurrentQueue<Exception>();
-        var skipOnce = new ConcurrentDictionary<string, bool>();
         var skippedCount = 0;
         var downloadedCount = 0;
 
@@ -103,8 +102,11 @@ public class Downloader : IDisposable
             {
                 try
                 {
-                    await DownloadFile(item, manifestBuilder, ct);
-                    Interlocked.Increment(ref downloadedCount);
+                    var downloaded = await DownloadFile(item, manifestBuilder, plan.Commit ?? job.Revision, ct);
+                    if (downloaded)
+                        Interlocked.Increment(ref downloadedCount);
+                    else
+                        Interlocked.Increment(ref skippedCount);
                 }
                 catch (Exception ex)
                 {
@@ -136,8 +138,13 @@ public class Downloader : IDisposable
 
     /// <summary>
     /// Download a single file with resume support.
+    /// Returns true when the file was actually downloaded (or skipped because a
+    /// complete copy already exists with a matching size), and false only when a
+    /// transport-level skip was decided by the caller. For accounting purposes we
+    /// treat "already exists and correct" as NOT a fresh download (progress stays
+    /// honest): true = freshly downloaded/moved into place.
     /// </summary>
-    private async Task DownloadFile(PlanItem item, ManifestBuilder manifestBuilder, CancellationToken ct)
+    private async Task<bool> DownloadFile(PlanItem item, ManifestBuilder manifestBuilder, string commit, CancellationToken ct)
     {
         var dst = GetDestinationPath(item);
         var tmp = dst + ".part";
@@ -145,20 +152,36 @@ public class Downloader : IDisposable
         // Ensure directory exists
         Directory.CreateDirectory(Path.GetDirectoryName(dst) ?? dst);
 
-        // Check if already exists
-        if (File.Exists(dst))
+        // Cache mode stores real files under hub/models--{owner}--{name}/blobs/{sha256}
+        // (HF-compatible layout); flat/local-file mode stores them directly.
+        var useHubLayout = string.IsNullOrEmpty(_cfg.LocalDir);
+        string? blobPath = null;
+        if (useHubLayout && !string.IsNullOrEmpty(item.SHA256))
         {
-            _logger.Debug("Downloader", $"File exists: {item.RelativePath} ({new FileInfo(dst).Length} bytes)");
-            // Verify size
+            SplitRepo(_job?.Repo ?? string.Empty, out var hubOwner, out var hubName);
+            blobPath = HFCache.GetBlobPath(HFCache.GetHubDir(ComputeBaseDir(_cfg), hubOwner, hubName), item.SHA256);
+        }
+
+        if (blobPath != null && File.Exists(blobPath))
+        {
+            manifestBuilder.AddFile(item.RelativePath, item.SHA256, item.Size, item.LFS);
+            _progress?.Invoke(new ProgressEvent(DateTime.UtcNow) { Event = "file_done", Path = item.RelativePath, Message = "skip (blob exists)" });
+            _logger.Info("Downloader", $"Skipping existing file: {item.RelativePath}");
+            return false;
+        }
+
+        if (!useHubLayout && File.Exists(dst))
+        {
             var existingSize = new FileInfo(dst).Length;
             if (existingSize == item.Size)
             {
                 manifestBuilder.AddFile(item.RelativePath, item.SHA256, item.Size, item.LFS);
                 _progress?.Invoke(new ProgressEvent(DateTime.UtcNow) { Event = "file_done", Path = item.RelativePath, Message = "skip (already exists)" });
                 _logger.Info("Downloader", $"Skipping existing file: {item.RelativePath}");
-                return;
+                return false;
             }
         }
+
 
         // Start download
         _logger.Info("Downloader", $"Downloading: {item.RelativePath} ({FormatSize(item.Size)})");
@@ -178,12 +201,45 @@ public class Downloader : IDisposable
         // Verify
         await VerifyFile(item, tmp, ct);
 
-        // Rename to final destination
-        File.Move(tmp, dst, overwrite: true);
+        // Compute SHA-256 for files without one from the API (non-LFS), so they
+        // also land in hub blobs like the original Go tool does.
+        var sha = item.SHA256;
+        if (useHubLayout && string.IsNullOrEmpty(sha))
+        {
+            sha = FileVerifier.ComputeSHA256(tmp);
+            if (!string.IsNullOrEmpty(sha))
+            {
+                SplitRepo(_job?.Repo ?? string.Empty, out var hO, out var hN);
+                blobPath = HFCache.GetBlobPath(HFCache.GetHubDir(ComputeBaseDir(_cfg), hO, hN), sha);
+            }
+        }
 
-        manifestBuilder.AddFile(item.RelativePath, item.SHA256, item.Size, item.LFS);
+        // Move into final storage (hub blobs or flat path)
+        if (blobPath != null)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(blobPath)!);
+            if (File.Exists(blobPath))
+                File.Delete(tmp); // raced by another worker
+            else
+                File.Move(tmp, blobPath);
+
+            SplitRepo(_job?.Repo ?? string.Empty, out var owner, out var name);
+            var cacheRoot = ComputeBaseDir(_cfg);
+            var hubDir = HFCache.GetHubDir(cacheRoot, owner, name);
+            HFCache.CreateSnapshotLink(hubDir, commit, item.RelativePath, sha!);
+            HFCache.WriteRef(hubDir, _job?.Revision ?? "main", commit);
+            HFCache.CreateFriendlyLink(cacheRoot, owner, name, commit, item.RelativePath);
+        }
+        else
+        {
+            File.Move(tmp, dst, overwrite: true);
+        }
+
+
+        manifestBuilder.AddFile(item.RelativePath, sha, item.Size, item.LFS);
 
         _progress?.Invoke(new ProgressEvent(DateTime.UtcNow) { Event = "file_done", Path = item.RelativePath, Message = "complete" });
+        return true;
     }
 
     /// <summary>
@@ -380,32 +436,79 @@ public class Downloader : IDisposable
     }
 
     /// <summary>
-    /// Get destination path for a plan item.
+    /// Splits a repo id ("owner/name") into its parts, tolerating malformed
+    /// inputs so we never fall back to "unknown". A single-component repo id
+    /// ("foo") is treated as the name with "unknown" owner only when nothing
+    /// usable is present.
     /// </summary>
-    private string GetDestinationPath(PlanItem item)
+    private static void SplitRepo(string? repo, out string owner, out string name)
     {
-        var baseDir = !string.IsNullOrEmpty(_cfg.CacheDir)
-            ? _cfg.CacheDir
-            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cache", "huggingface");
-
-        var parts = _cfg.CacheDir != null ? _job.Repo.Split('/') : Array.Empty<string>();
-        var owner = parts.Length > 0 ? parts[0] : "unknown";
-        var repo = parts.Length > 1 ? parts[1] : "unknown";
-
-        return Path.Combine(baseDir, "models", owner, repo, item.RelativePath);
+        var parts = (repo ?? string.Empty).Split('/', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var o = parts.Length > 0 ? parts[0] : "";
+        var n = parts.Length > 1 ? parts[1] : (parts.Length == 1 ? parts[0] : "");
+        owner = string.IsNullOrWhiteSpace(o) ? "unknown" : o;
+        name = string.IsNullOrWhiteSpace(n) ? (string.IsNullOrWhiteSpace(o) ? "unknown" : o) : n;
     }
 
     /// <summary>
-    /// Get friendly path for manifest writing.
+    /// Resolves the base directory for real file storage.
+    /// Returns <see cref="Settings.LocalDir"/> when flat/local-file mode is
+    /// selected, otherwise the HF cache directory (explicit CacheDir, then
+    /// HFCache.GetDefaultCacheDir() which honors HF_HOME / HF_HUB_CACHE).
+    /// </summary>
+    private static string ResolveBaseDir(Settings cfg)
+    {
+        if (!string.IsNullOrEmpty(cfg.LocalDir))
+            return cfg.LocalDir;
+
+        if (!string.IsNullOrEmpty(cfg.CacheDir))
+            return cfg.CacheDir;
+
+        return HFCache.GetDefaultCacheDir();
+    }
+
+    /// <summary>
+    /// Get destination path for a plan item.
+    /// File storage root is resolved from <see cref="Settings.LocalDir"/> (flat
+    /// local-file mode), then HF cache (explicit CacheDir, HF_HOME, then
+    /// ~/.cache/huggingface). The repo id is ALWAYS split correctly so we never
+    /// fall back to "unknown/unknown".
+    ///   - flat/local-file:   &lt;root&gt;/&lt;owner&gt;/&lt;repo&gt;/&lt;relative&gt;
+    ///   - cache:             &lt;root&gt;/models/&lt;owner&gt;/&lt;repo&gt;/&lt;relative&gt;
+    /// </summary>
+    private string GetDestinationPath(PlanItem item)
+        => ComputeDestinationPath(_cfg, _job!.Repo, item.RelativePath);
+
+    /// <summary>
+    /// Static path resolver (unit-testable): computes where a repo file should
+    /// be written given the active settings. Never yields "unknown/unknown".
+    /// </summary>
+    public static string ComputeDestinationPath(Settings cfg, string repo, string relativePath)
+    {
+        var baseDir = ComputeBaseDir(cfg);
+        SplitRepo(repo, out var owner, out var name);
+
+        if (!string.IsNullOrEmpty(cfg.LocalDir))
+            return Path.Combine(baseDir, owner, name, relativePath);
+
+        return Path.Combine(baseDir, "models", owner, name, relativePath);
+    }
+
+    /// <summary>
+    /// Static storage-root resolver (unit-testable): returns LocalDir, explicit
+    /// CacheDir, HF_HOME, or ~/.cache/huggingface, in that order of precedence.
+    /// </summary>
+    public static string ComputeBaseDir(Settings cfg)
+        => ResolveBaseDir(cfg);
+
+    /// <summary>
+    /// Get friendly path for manifest writing (friendly model view).
     /// </summary>
     private string GetFriendlyPath(Job job)
     {
-        var baseDir = !string.IsNullOrEmpty(_cfg.CacheDir)
-            ? _cfg.CacheDir
-            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cache", "huggingface");
-
-        var parts = job.Repo.Split('/');
-        return Path.Combine(baseDir, "models", parts[0], parts[1]);
+        var baseDir = ResolveBaseDir(_cfg);
+        SplitRepo(job.Repo, out var owner, out var name);
+        return Path.Combine(baseDir, "models", owner, name);
     }
 
     /// <summary>

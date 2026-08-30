@@ -790,7 +790,6 @@ public class Server : IDisposable
 
     private static string GetDefaultCacheDir()
     {
-        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        return Path.Combine(home, ".cache", "huggingface");
+        return HFCache.GetDefaultCacheDir();
     }
 }

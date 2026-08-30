@@ -44,6 +44,7 @@ public record ProxyConfig(
 public class Settings
 {
     public string? CacheDir { get; set; }              // HF cache root (default: ~/.cache/huggingface)
+    public string? LocalDir { get; set; }              // Flat/local-file mode: write real files here (<LocalDir>/<owner>/<repo>/...)
     public string? StaleTimeout { get; set; } = "5m";  // Duration for stale download detection
     public string? OutputDir { get; set; }              // DEPRECATED: use CacheDir instead
     public int Concurrency { get; set; } = 8;           // Parallel HTTP connections per file
