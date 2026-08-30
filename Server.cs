@@ -475,14 +475,11 @@ public class Server : IDisposable
 
     private async Task<string> HandlePlanJson(string? body)
     {
-        if (string.IsNullOrEmpty(body)) return JsonSerializer.Serialize(new { error = "body required" });
-        var data = JsonSerializer.Deserialize<Dictionary<string, object>>(body!);
-        if (data == null) return JsonSerializer.Serialize(new { error = "invalid json" });
-        var repo = data.GetValueOrDefault("repo")?.ToString();
-        if (string.IsNullOrEmpty(repo)) return JsonSerializer.Serialize(new { error = "repo required" });
+        var job = ParsePlanJob(body, out var error);
+        if (job == null)
+            return JsonSerializer.Serialize(new { error = error ?? "invalid request" });
         try
         {
-            var job = new Job(repo, false, "main", null, null, false, false);
             var settings = new Settings { Concurrency = _config.Concurrency, Token = _config.Token, Endpoint = _config.Endpoint };
             var api = new HuggingFaceApi(new HttpClient(), _config.Endpoint);
             var plan = await PlanBuilder.PlanRepo(job, settings, api, CancellationToken.None);
@@ -491,9 +488,65 @@ public class Server : IDisposable
                 plan.Commit,
                 TotalFiles = plan.Items.Count,
                 TotalSize = plan.Items.Sum(i => i.Size),
+                Files = plan.Items.Select(i => new
+                {
+                    path = i.RelativePath,
+                    size = i.Size,
+                    lfs = i.LFS,
+                    sha256 = i.SHA256,
+                    subdir = i.Subdir,
+                }),
             });
         }
         catch (Exception ex) { return JsonSerializer.Serialize(new { error = ex.Message }); }
+    }
+
+    /// <summary>
+    /// Parses a plan request body into a Job, honoring filters/excludes/exactMatch
+    /// (the original Go API does; the previous handler dropped them all).
+    /// Returns null with an error message on invalid input.
+    /// </summary>
+    public static Job? ParsePlanJob(string? body, out string? error)
+    {
+        error = null;
+        if (string.IsNullOrEmpty(body)) { error = "body required"; return null; }
+        JsonDocument doc;
+        try { doc = JsonDocument.Parse(body); }
+        catch (JsonException) { error = "invalid json"; return null; }
+        using (doc)
+        {
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) { error = "invalid json"; return null; }
+
+            var repo = root.TryGetProperty("repo", out var repoEl) ? repoEl.GetString() : null;
+            if (string.IsNullOrEmpty(repo)) { error = "repo required"; return null; }
+
+            var revision = root.TryGetProperty("revision", out var revEl) ? revEl.GetString() : "main";
+            if (string.IsNullOrEmpty(revision)) revision = "main";
+
+            var isDataset = root.TryGetProperty("type", out var typeEl) && typeEl.GetString() == "dataset";
+
+            var filters = ReadStringArray(root, "filters") ?? ReadStringArray(root, "filter");
+            var excludes = ReadStringArray(root, "exclude") ?? ReadStringArray(root, "excludes");
+            var exactMatch = root.TryGetProperty("exactMatch", out var emEl)
+                && (emEl.ValueKind == JsonValueKind.True || (emEl.ValueKind == JsonValueKind.String && emEl.GetString() == "true"));
+
+            return new Job(repo, isDataset, revision, filters, excludes, exactMatch, false);
+        }
+    }
+
+    private static string[]? ReadStringArray(JsonElement root, string name)
+    {
+        if (!root.TryGetProperty(name, out var el) || el.ValueKind != JsonValueKind.Array)
+            return null;
+        var list = new List<string>();
+        foreach (var item in el.EnumerateArray())
+        {
+            var s = item.GetString();
+            if (!string.IsNullOrEmpty(s))
+                list.Add(s);
+        }
+        return list.Count > 0 ? list.ToArray() : null;
     }
 
     private async Task<string> HandleAnalyzeJson(string repo)
